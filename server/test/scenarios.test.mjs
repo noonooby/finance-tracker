@@ -2361,3 +2361,19 @@ test('a ledger correction that pairs rows anew: two lines become one payment, a 
   // The same correction again changes nothing.
   assert.equal(importHistory(uid, { accounts: acc, lines: fix }, { replace: true }).regrouped, 0);
 });
+
+test('money paid inside an investment account is kept apart, unless the ledger names the category as income', async () => {
+  const { plan } = require(path.join(root, 'server', 'history.js'));
+  const file = (rules) => ({ rules,
+    accounts: [{ key: 'inv-1', institution: 'Broker', name: 'Savings plan', kind: 'investment', currency: 'CAD', balance: 1000, balance_date: '2026-11-27', closed: false }],
+    lines: [
+      { id: 1, date: '2026-03-01', account: 'inv-1', amount: 12.5, currency: 'CAD', description: 'DIVIDEND', category: 'Investment activity: Dividend', transfer_id: null },
+      { id: 2, date: '2026-03-02', account: 'inv-1', amount: 1.25, currency: 'CAD', description: 'INTEREST', category: 'Investment activity: Interest', transfer_id: null },
+      { id: 3, date: '2026-03-03', account: 'inv-1', amount: -2, currency: 'CAD', description: 'INTEREST CHARGED', category: 'Investment activity: InterestCharged', transfer_id: null },
+      { id: 4, date: '2026-03-04', account: 'inv-1', amount: -500, currency: 'CAD', description: 'BUY', category: 'Investment activity: Trade', transfer_id: null },
+    ] });
+  const kinds = (rules) => plan(file(rules), 'u1').rows.map((r) => r.type);
+  assert.deepEqual(kinds({}), ['transfer', 'transfer', 'transfer', 'transfer']);
+  // Named in full: interest charged is not swept in with interest earned.
+  assert.deepEqual(kinds({ income: ['Investment activity: Dividend', 'Investment activity: Interest'] }), ['income', 'income', 'transfer', 'transfer']);
+});

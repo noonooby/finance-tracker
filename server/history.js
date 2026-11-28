@@ -95,7 +95,9 @@ function plan(file, uid, known) {
   // Categories the file says are neither income nor spending (money to and from people, say), and ones whose money in
   // lowers spending (a friend paying back their share). Each is the start of a category name.
   const starts = (list, cat) => (list || []).some((p) => p && cat.toLowerCase().startsWith(String(p).toLowerCase()));
-  const outside = (cat) => NEITHER.test(cat) || starts(file.rules && file.rules.outside, cat);
+  // Categories the file names in full as income, even where their kind is otherwise kept apart (dividends and interest paid into an investment account).
+  const earns = (cat) => ((file.rules && file.rules.income) || []).some((p) => p && String(p).toLowerCase() === String(cat).toLowerCase());
+  const outside = (cat) => !earns(cat) && (NEITHER.test(cat) || starts(file.rules && file.rules.outside, cat));
   const givesBack = (cat) => REFUND.test(cat) || starts(file.rules && file.rules.refunds, cat);
   const tally = new Map();
   for (const l of lines) {
@@ -109,7 +111,7 @@ function plan(file, uid, known) {
   let n = 0;
   for (const [name, t] of [...tally].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
     const same = SAME_AS[name.toLowerCase()];
-    const is_income = givesBack(name) ? false : known && known.has(name) ? known.get(name) : t.in > t.out;
+    const is_income = earns(name) ? true : givesBack(name) ? false : known && known.has(name) ? known.get(name) : t.in > t.out;
     if (same) { const d = categories.find((c) => c.id === `${same}_${u8}`); catOf.set(name, { id: d.id, name: d.name, is_income: d.is_income }); continue; }
     const shown = name.replace(/^income:\s*/i, '').slice(0, 60);
     const twin = categories.find((c) => c.is_income === is_income && c.name.toLowerCase() === shown.toLowerCase());

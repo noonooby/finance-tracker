@@ -27,6 +27,14 @@ for l in live['lines']:
             or any(x in by and (labels[x] or None) != (by[x]['category'] or None) for x in labels) \
             or (' · '.join(x for x in [first.get('counterparty'), first.get('note')] if x) or None) != (l.get('notes') or None) and l['type'] in ('expense', 'income', 'refund'):
         want.update(x for x in ids if x in by)
+# A category the rules name as income is held as income, and one they no longer name is not.
+earns = {s.lower() for s in json.load(open('rules.json')).get('income', [])}
+for l in live['lines']:
+    if l['source'] != 'import' or l['updated_at'] or l['undone'] or len(l['external_ids']) != 1: continue
+    r = by.get(str(l['external_ids'][0]))
+    if not r or r['transfer_id'] or not round(r['amount'] * 100): continue
+    named = (r['category'] or '').lower() in earns
+    if (named and r['amount'] > 0 and l['type'] != 'income') or (not named and l['type'] == 'income' and (r['category'] or '').lower().startswith('investment activity')): want.add(str(r['id']))
 kinds = collections.defaultdict(set)
 for l in live['lines']:
     if l['source'] == 'import' and l['type'] in ('income', 'refund'): kinds[l['ledger_category']].add(l['type'])
