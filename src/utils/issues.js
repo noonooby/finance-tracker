@@ -150,6 +150,8 @@ export function issues({ checks = [], transactions = [], stale = [], snapshots =
       ]);
       continue;
     }
+    // An account that holds several pay-later plans has no one payment: each plan is tracked as a bill.
+    if (l.paid_by_bills) continue;
     ask('loans', l, l.on_card_id ? 'the plan' : 'the loan', [
       { field: 'payment_amount', missing: blank(l.payment_amount), label: 'Payment each time', short: 'the payment', use: 'what it takes each month', ask: `Payment on ${l.name}`, input: 'number' },
       { field: 'next_payment_date', missing: !day10(l.next_payment_date), label: 'Next payment day', short: 'the next payment day', use: 'when it is paid down', ask: `Day of the next payment on ${l.name}`, input: 'date' },

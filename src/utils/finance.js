@@ -207,6 +207,8 @@ export function monthlyCost({ creditCards = [], loans = [], bankAccounts = [] },
     const bal = Number(l.balance) || 0;
     if (bal <= 0) continue;
     const n = PAYMENTS_PER_YEAR[l.frequency || 'monthly'] || 12;
+    // Interest put off by a promotion costs nothing while it lasts.
+    if (l.deferred_until && String(l.deferred_until).slice(0, 10) >= iso(today)) continue;
     // A line of credit with no rate of its own follows prime (see accounts.js).
     const line = !(Number(l.interest_rate) > 0) && lineTerms(l);
     if (line && line.rate != null) add(l.name, line.month, `interest at about ${line.rate}%, ${line.rate_from}`);

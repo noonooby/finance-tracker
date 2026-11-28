@@ -68,7 +68,9 @@ function plan(file, uid, known) {
     if (table === 'loans') Object.assign(v, { principal: balance, interest_rate: Number(a.rate) || 0, payment_amount: Number(a.payment_amount) || 0, frequency: a.frequency || 'monthly',
       next_payment_date: isDay(a.next_due) ? a.next_due : null,
       loan_type: kind === 'bnpl' ? 'plan' : /mortgage/i.test(a.name) ? 'mortgage' : /\bloc\b|line of credit/i.test(a.name) ? 'line_of_credit' : 'loan',
-      ...(Number(a.credit_limit) > 0 ? { credit_limit: Number(a.credit_limit) } : {}) });
+      ...(Number(a.credit_limit) > 0 ? { credit_limit: Number(a.credit_limit) } : {}),
+      // Interest that is put off while a promotion lasts: nothing is charged if the balance is cleared by that day.
+      ...(isDay(a.deferred_interest_until) ? { deferred_until: a.deferred_interest_until } : {}) });
     if (Number(a.limit_at_least) > 0) v.limit_at_least = Number(a.limit_at_least);
     if (table === 'investments') v.kind = investmentKind(a.name);
     const acct = { key: a.key, table, owes, id: v.id, name: v.name, day: a.balance_date, values: v };
@@ -227,8 +229,13 @@ function plan(file, uid, known) {
         recurring_occurrences_completed: 0, is_active: true, notes: s.amount_kind === 'varies' ? 'The amount varies.' : null });
       continue;
     }
-    const mine = (s.kind === 'loan' || s.kind === 'bnpl') && accounts.some((a) => a.table === 'loans' && s.payee && a.name.toLowerCase().includes(String(s.payee).toLowerCase()));
+    // A loan's own payment is on its account. An account that holds several plans (pay-later purchases) has no one payment:
+    // each plan is then a bill, and the account is marked as paid that way so its payment is not asked for.
+    const loanOf = (s.kind === 'loan' || s.kind === 'bnpl') ? (accounts.find((a) => a.table === 'loans' && s.account && a.key === String(s.account))
+      || accounts.find((a) => a.table === 'loans' && s.payee && a.name.toLowerCase().includes(String(s.payee).toLowerCase()))) : null;
+    const mine = loanOf && Number(loanOf.values.payment_amount) > 0;
     if (mine || !(amount > 0) || !FREQ[s.every]) continue;
+    if (loanOf) loanOf.values.paid_by_bills = true;
     // A bill is tied to its payments by the merchant's key: the one its recent purchases carry, when one fits the payee and no
     // other bill has it (a merchant has one tracked bill).
     const want = mkey(String(s.payee || s.name).split('(')[0]);
@@ -248,6 +255,7 @@ function plan(file, uid, known) {
       ...(onCard ? { payment_method: 'credit_card', payment_method_id: onCard.id, payment_method_name: onCard.name } : {}),
       ...(onLoan ? { payment_method: 'loan', payment_method_id: onLoan.id, payment_method_name: onLoan.name } : {}),
       ...(onBank ? { payment_method: 'bank_account', payment_method_id: onBank.id, payment_method_name: onBank.name } : {}),
+      ...(loanOf ? { loan_id: loanOf.id } : {}),
       source: 'import', notes: [s.pay_from ? `Paid from ${String(s.pay_from).slice(0, 80)}${s.autopay ? ', by itself' : ''}.` : '', isDay(s.until) ? `Ends ${s.until}.` : '', String(s.note || '').slice(0, 220)].filter(Boolean).join(' ') || null });
   }
 

@@ -3,7 +3,10 @@ import { nextDue } from './spending';
 export const generateId = () => Date.now().toString(36) + Math.random().toString(36).substr(2);
 
 export const formatCurrency = (amount) => {
-  return new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(amount || 0);
+  // Rounded to the cent first, so a hair below zero is $0.00 and not -$0.00.
+  const n = Number(amount) || 0;
+  const c = Math.round(Math.abs(n) * 100 + 1e-7) / 100;
+  return new Intl.NumberFormat('en-CA', { style: 'currency', currency: 'CAD' }).format(c === 0 ? 0 : n < 0 ? -c : c);
 };
 
 // A stored date ("2026-11-21") as a local date. new Date("2026-11-21") would be UTC midnight: the day before, west of UTC.

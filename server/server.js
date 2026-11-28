@@ -769,6 +769,11 @@ function importHistory(uid, file, opts = {}) {
       if (Number(a.values.credit_limit) > 0 && !(Number(a.values.limit_at_least) > 0) && Number(was.limit_at_least) > 0 && fromFile) add.limit_at_least = null;
       if (a.table === 'credit_cards' && a.values.due_date && (!was.due_date || a.values.due_date > was.due_date)) add.due_date = a.values.due_date;
       if (a.values.loan_type === 'line_of_credit' && was.loan_type === 'loan') add.loan_type = 'line_of_credit';
+      // What the file says about put-off interest and about plans paid as bills follows the file, for accounts that came from it.
+      if (was.source === 'import' && a.table === 'loans') {
+        if ((a.values.deferred_until || null) !== (was.deferred_until || null)) add.deferred_until = a.values.deferred_until || null;
+        if (!!a.values.paid_by_bills !== !!was.paid_by_bills) add.paid_by_bills = !!a.values.paid_by_bills;
+      }
       if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
       // A statement the file has read (its amount, due day and minimum) replaces an older or unread one on the card.
       if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null)) {

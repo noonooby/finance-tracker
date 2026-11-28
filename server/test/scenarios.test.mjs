@@ -2586,3 +2586,34 @@ test('a full card number typed into any words is kept only as its last four digi
   const acct = await add('bank_accounts', { name: 'Card 5555555555554444 account', balance: 1, account_type: 'checking' });
   assert.equal(acct.name, 'Card card ending 4444 account');
 });
+
+test('an amount a hair from zero is shown as $0.00, and half a cent rounds up', async () => {
+  const H = await import(pathToFileURL(path.join(lib, 'helpers.mjs')));
+  assert.deepEqual([-0.001, -0.004, 0, 1e-9, 1.005, 0.005, -1.005, 1234.5].map(H.formatCurrency), ['$0.00', '$0.00', '$0.00', '$0.00', '$1.01', '$0.01', '-$1.01', '$1,234.50']);
+});
+
+test('pay-later plans under one account become bills tied to it, and interest put off by a promotion costs nothing until it ends', () => {
+  const { plan } = require(path.join(root, 'server', 'history.js'));
+  const p = plan({
+    accounts: [
+      { key: 'chq', institution: 'Bank', name: 'Chequing', kind: 'chequing', currency: 'CAD', balance: 500, balance_date: '2026-11-27' },
+      { key: 'paylater', institution: 'Affirm', name: 'Affirm loans', kind: 'bnpl', currency: 'CAD', balance: 900, balance_date: '2026-11-27' },
+      { key: 'store', institution: 'Flexiti', name: 'Store card', kind: 'bnpl', currency: 'CAD', balance: 4000, balance_date: '2026-11-27', rate: 31.99, payment_amount: 485, frequency: 'monthly', next_due: '2026-12-09', deferred_interest_until: '2027-08-30' },
+    ],
+    lines: [],
+    schedules: [
+      { id: 'affirm-phone', name: 'Affirm: phone', kind: 'bnpl', payee: 'Affirm', amount: 78.5, next: '2026-12-18', every: 'monthly', autopay: true, pay_account: 'chq' },
+      { id: 'affirm-sofa', name: 'Affirm: sofa', kind: 'bnpl', payee: 'Affirm', amount: 151.77, next: '2026-12-28', every: 'once', autopay: true, pay_account: 'chq' },
+      { id: 'store-plan', name: 'Store card plan', kind: 'bnpl', payee: 'Flexiti', account: 'store', amount: 485, next: '2026-12-09', every: 'monthly' },
+    ],
+  }, 'u1');
+  const loan = (k) => p.accounts.find((a) => a.key === k).values;
+  assert.deepEqual(p.bills.map((b) => [b.name, b.amount, b.frequency, b.loan_id === loan('paylater').id, b.payment_method]), [['Affirm: phone', 78.5, 'monthly', true, 'bank_account'], ['Affirm: sofa', 151.77, 'once', true, 'bank_account']]);
+  assert.deepEqual([loan('paylater').paid_by_bills, loan('store').paid_by_bills, loan('store').deferred_until], [true, undefined, '2027-08-30']);
+  // The account with plans is not asked for a payment, and the put-off interest is no monthly cost until the day after it ends.
+  const need = (l) => I.issues({ loans: [l], today: '2026-11-28' }).filter((x) => x.kind === 'need').length;
+  assert.deepEqual([need({ ...loan('paylater') }), need({ ...loan('paylater'), paid_by_bills: false })], [0, 1]);
+  const cost = (d) => F.monthlyCost({ loans: [loan('store')] }, d).total;
+  assert.equal(cost(new Date(2026, 10, 28)), 0);
+  assert.ok(cost(new Date(2027, 7, 31)) > 100);
+});
