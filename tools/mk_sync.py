@@ -28,13 +28,17 @@ for l in live['lines']:
             or (' · '.join(x for x in [first.get('counterparty'), first.get('note')] if x) or None) != (l.get('notes') or None) and l['type'] in ('expense', 'income', 'refund'):
         want.update(x for x in ids if x in by)
 # A category the rules name as income is held as income, and one they no longer name is not.
-earns = {s.lower() for s in json.load(open('rules.json')).get('income', [])}
+_r = json.load(open('rules.json'))
+earns = {s.lower() for s in _r.get('income', [])}
+costs = {s.lower() for s in _r.get('spending', [])}
 for l in live['lines']:
     if l['source'] != 'import' or l['updated_at'] or l['undone'] or len(l['external_ids']) != 1: continue
     r = by.get(str(l['external_ids'][0]))
     if not r or r['transfer_id'] or not round(r['amount'] * 100): continue
-    named = (r['category'] or '').lower() in earns
-    if (named and r['amount'] > 0 and l['type'] != 'income') or (not named and l['type'] == 'income' and (r['category'] or '').lower().startswith('investment activity')): want.add(str(r['id']))
+    cat = (r['category'] or '').lower(); cad = (r.get('currency') or 'CAD').upper() == 'CAD'
+    counted = cad and (cat in earns or cat in costs)
+    should = None if not counted else 'income' if cat in earns and r['amount'] > 0 else 'expense' if r['amount'] < 0 else 'refund'
+    if (counted and l['type'] != should) or (not counted and cat.startswith('investment activity') and l['type'] in ('income', 'expense', 'refund')): want.add(str(r['id']))
 kinds = collections.defaultdict(set)
 for l in live['lines']:
     if l['source'] == 'import' and l['type'] in ('income', 'refund'): kinds[l['ledger_category']].add(l['type'])

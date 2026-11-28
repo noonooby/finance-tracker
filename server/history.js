@@ -95,13 +95,17 @@ function plan(file, uid, known) {
   // Categories the file says are neither income nor spending (money to and from people, say), and ones whose money in
   // lowers spending (a friend paying back their share). Each is the start of a category name.
   const starts = (list, cat) => (list || []).some((p) => p && cat.toLowerCase().startsWith(String(p).toLowerCase()));
-  // Categories the file names in full as income, even where their kind is otherwise kept apart (dividends and interest paid into an investment account).
-  const earns = (cat) => ((file.rules && file.rules.income) || []).some((p) => p && String(p).toLowerCase() === String(cat).toLowerCase());
-  const outside = (cat) => !earns(cat) && (NEITHER.test(cat) || starts(file.rules && file.rules.outside, cat));
+  // Categories the file names in full as income or as spending, even where their kind is otherwise kept apart (dividends paid
+  // into an investment account, fees taken from one). A row in another currency stays apart: its amount is not in dollars.
+  const inList = (list, cat) => (list || []).some((p) => p && String(p).toLowerCase() === String(cat).toLowerCase());
+  const earns = (cat) => inList(file.rules && file.rules.income, cat);
+  const costs = (cat) => inList(file.rules && file.rules.spending, cat);
+  const foreign = (l) => !!l.currency && String(l.currency).toUpperCase() !== 'CAD';
+  const outside = (cat, l) => ((earns(cat) || costs(cat)) && !(l && foreign(l)) ? false : NEITHER.test(cat) || starts(file.rules && file.rules.outside, cat));
   const givesBack = (cat) => REFUND.test(cat) || starts(file.rules && file.rules.refunds, cat);
   const tally = new Map();
   for (const l of lines) {
-    if (l.transfer_id || !l.category || outside(l.category) || DEBT.test(l.category) || (l.c < 0 && paysLoan[l.category])) continue;
+    if (l.transfer_id || !l.category || outside(l.category, l) || DEBT.test(l.category) || (l.c < 0 && paysLoan[l.category])) continue;
     const t = tally.get(l.category) || { in: 0, out: 0 };
     if (l.c > 0) t.in++; else t.out++;
     tally.set(l.category, t);
@@ -111,7 +115,7 @@ function plan(file, uid, known) {
   let n = 0;
   for (const [name, t] of [...tally].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
     const same = SAME_AS[name.toLowerCase()];
-    const is_income = earns(name) ? true : givesBack(name) ? false : known && known.has(name) ? known.get(name) : t.in > t.out;
+    const is_income = earns(name) ? true : costs(name) ? false : givesBack(name) ? false : known && known.has(name) ? known.get(name) : t.in > t.out;
     if (same) { const d = categories.find((c) => c.id === `${same}_${u8}`); catOf.set(name, { id: d.id, name: d.name, is_income: d.is_income }); continue; }
     const shown = name.replace(/^income:\s*/i, '').slice(0, 60);
     const twin = categories.find((c) => c.is_income === is_income && c.name.toLowerCase() === shown.toLowerCase());
@@ -152,7 +156,7 @@ function plan(file, uid, known) {
     const pays = paysLoan[cat] ? byKey.get(paysLoan[cat]) : null;
     if (pays && l.c < 0) return movement(l, [l.id], a, pays, l.c, hist, words(l));
     // Money back from a debt (a deposit returned at the end) is not income and lowers no spending.
-    if (l.transfer_id || outside(cat) || (DEBT.test(cat) && l.c > 0)) return l.c > 0 ? movement(l, [l.id], null, a, l.c, hist, words(l)) : movement(l, [l.id], a, null, l.c, hist, words(l));
+    if (l.transfer_id || outside(cat, l) || (DEBT.test(cat) && l.c > 0)) return l.c > 0 ? movement(l, [l.id], null, a, l.c, hist, words(l)) : movement(l, [l.id], a, null, l.c, hist, words(l));
     if (DEBT.test(cat) && l.c < 0) return row(l, [l.id], { type: 'loan_payment', amount, description: words(l), ...from(side(a)), loan_id: null, category_name: cat.replace(DEBT, '').trim(), history_only: hist });
     const c = catOf.get(cat) || null;
     const type = l.c < 0 ? 'expense' : c && c.is_income ? 'income' : 'refund';

@@ -2376,4 +2376,8 @@ test('money paid inside an investment account is kept apart, unless the ledger n
   assert.deepEqual(kinds({}), ['transfer', 'transfer', 'transfer', 'transfer']);
   // Named in full: interest charged is not swept in with interest earned.
   assert.deepEqual(kinds({ income: ['Investment activity: Dividend', 'Investment activity: Interest'] }), ['income', 'income', 'transfer', 'transfer']);
+  assert.deepEqual(kinds({ income: ['Investment activity: Dividend'], spending: ['Investment activity: InterestCharged'] }), ['income', 'transfer', 'expense', 'transfer']);
+  // A reward paid in another currency is not dollars: it stays apart even when its category is named.
+  const usd = file({ income: ['Investment activity: Dividend'] }); usd.lines[0].currency = 'USD';
+  assert.equal(plan(usd, 'u1').rows[0].type, 'transfer');
 });
