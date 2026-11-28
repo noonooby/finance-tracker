@@ -2531,3 +2531,58 @@ test('a pending purchase that posts for another amount takes the place of the pe
   const live = (await db.from('transactions').select('*')).data.filter((t) => t.description === 'THE KEG TORONTO' && String(t.card_id || t.payment_method_id) === String(c.id) && t.status === 'active');
   assert.deepEqual(live.map((t) => t.amount), [94.4]);
 });
+
+test('nothing recorded, an empty month, an end before a start: every figure is a plain number, never NaN, undefined or minus zero', () => {
+  const today = new Date(2026, 10, 28);
+  const flat = (v, out = []) => { if (v && typeof v === 'object') for (const x of Object.values(v)) flat(x, out); else out.push(v); return out; };
+  const fine = (name, v) => { for (const x of flat(v)) { assert.ok(x !== undefined && !(typeof x === 'number' && (Number.isNaN(x) || !Number.isFinite(x) || Object.is(x, -0))), `${name}: ${String(x)} in ${JSON.stringify(v).slice(0, 200)}`); } };
+  const none = { bankAccounts: [], creditCards: [], loans: [], investments: [], assets: [] };
+  fine('position', F.position(none, today));
+  fine('monthEnd', F.monthEnd({ liquid: 0 }, today));
+  fine('upcoming', F.upcoming({ ...none, bills: [], transactions: [] }, today));
+  fine('monthlyCost', F.monthlyCost(none, today));
+  fine('year', (({ lines, ...rest }) => rest)(P.yearSummary([], 2026)));
+  fine('spent', S.spentByCategory([], '2026-12-01', '2026-11-01'));
+  fine('budget', S.budgetMonth([], { dining: 100 }, [{ id: 'dining', name: 'Dining' }], '2026-02', today));
+  fine('budget with nothing', S.budgetMonth([{ type: 'refund', status: 'active', amount: 5, date: '2026-02-03', category_id: 'dining' }], { dining: 100 }, [{ id: 'dining', name: 'Dining' }], '2026-02', today));
+  fine('recurring', S.findRecurring([], [], today));
+  fine('charges', P.chargesToCheck([], today));
+  fine('pace', P.spendingPace({}, {}));
+  fine('payoff', P.payoffPlan([], 0));
+  fine('goals', P.goalsProgress([], none, today));
+  fine('rewards', P.rewardsEarned({ reward_percent: 1 }, [], '2026-11'));
+  // A card with no limit, a loan with no rate and an account with no balance are still plain numbers.
+  fine('odd accounts', F.position({ bankAccounts: [{ id: 'b', name: 'B' }], creditCards: [{ id: 'c', name: 'C', balance: 10 }], loans: [{ id: 'l', name: 'L', balance: 100 }], investments: [], assets: [] }, today));
+  fine('odd cost', F.monthlyCost({ creditCards: [{ id: 'c', name: 'C', balance: 10 }], loans: [{ id: 'l', name: 'L', balance: 100 }], bankAccounts: [] }, today));
+});
+
+test('pay every two weeks: a month with three pay days counts all three, and a bill on the 30th still falls in February', () => {
+  // Fridays from 2 January 2026: January has the 2nd, 16th and 30th.
+  assert.deepEqual(S.dueDatesBetween('2026-01-02', 'biweekly', undefined, '2026-01-01', '2026-01-31'), ['2026-01-02', '2026-01-16', '2026-01-30']);
+  assert.deepEqual(S.dueDatesBetween('2026-01-02', 'biweekly', undefined, '2026-02-01', '2026-02-28'), ['2026-02-13', '2026-02-27']);
+  assert.deepEqual(S.dueDatesBetween('2026-01-30', 'monthly', 30, '2026-02-01', '2026-03-31'), ['2026-02-28', '2026-03-30']);
+  const m = F.monthEnd({ liquid: 100, incomeSchedules: [{ id: 'p', source: 'Pay', amount: 1000, frequency: 'biweekly', next_date: '2026-01-02', is_active: true }] }, new Date(2026, 0, 1));
+  assert.equal(m.coming, 3000);
+});
+
+test('words that hold page code or a spreadsheet formula are kept as plain words', async () => {
+  const a = await accounts();
+  const text = '<img src=x onerror=alert(1)> =HYPERLINK("http://x") "quoted", comma';
+  const r = await M.recordExpense({ amount: 1, source: `bank_account:${chq.id}`, date: '2026-11-06', description: text }, a);
+  assert.equal((await get('transactions', r.transaction.id)).description, text);
+  const csv = P.toCsv([[text, '-1+2', '+3', '@x', 5]]);
+  // Each cell a spreadsheet would run starts with a quote mark instead, and quotes inside are doubled.
+  assert.ok(!/(^|,)"?[=+\-@]/.test(csv.split('\n')[0]) , csv);
+  assert.ok(csv.includes('""quoted""'));
+});
+
+test('a full card number typed into any words is kept only as its last four digits', async () => {
+  const a = await accounts();
+  const r = await M.recordExpense({ amount: 2, source: `bank_account:${chq.id}`, date: '2026-11-06', description: 'Paid with 4111 1111 1111 1111 at the till', notes: 'ref 4111-1111-1111-1111, order 1234567890123456' }, a);
+  const t = await get('transactions', r.transaction.id);
+  assert.equal(t.description, 'Paid with card ending 1111 at the till');
+  // A long number that is not a card number (an order number) is left as it is.
+  assert.equal(t.notes, 'ref card ending 1111, order 1234567890123456');
+  const acct = await add('bank_accounts', { name: 'Card 5555555555554444 account', balance: 1, account_type: 'checking' });
+  assert.equal(acct.name, 'Card card ending 4444 account');
+});

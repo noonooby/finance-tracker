@@ -144,11 +144,15 @@ function stamp(uid, tbl, row, field, day) {
   return row;
 }
 
+// A full card number is never kept, wherever it was typed or read from: only its last four digits are.
+const luhn = (s) => { let t = 0, alt = false; for (let i = s.length - 1; i >= 0; i--) { let n = Number(s[i]); if (alt) { n *= 2; if (n > 9) n -= 9; } t += n; alt = !alt; } return t % 10 === 0; };
+const noCardNumbers = (text) => String(text).replace(/(?<![\d.])\d(?:[ -]?\d){14,15}(?![\d.])/g, (m) => { const d = m.replace(/\D/g, ''); return /^[3-6]/.test(d) && luhn(d) ? `card ending ${d.slice(-4)}` : m; });
 function clean(values) {
   if (!values || typeof values !== 'object' || Array.isArray(values)) fail(400, 'A row must be an object');
   const v = { ...values };
   for (const k of Object.keys(v)) if (!COL.test(k)) fail(400, 'Unknown field: ' + k);
   if (typeof v.institution === 'string' && v.institution.trim()) v.institution = bankName(v.institution);
+  for (const k of Object.keys(v)) if (typeof v[k] === 'string' && v[k].length >= 15 && !/(^|_)(id|key|at)$/.test(k)) v[k] = noCardNumbers(v[k]);
   delete v._legs; // only /api/money writes the record of what a transaction moved
   delete v._undo; // and the record of the plain fields it changed along the way
   return v;
