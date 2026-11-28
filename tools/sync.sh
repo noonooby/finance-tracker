@@ -15,6 +15,8 @@ get() { curl -s --compressed -H "x-export-key: $(cat ~/.config/finance-export.ke
 get
 N=$(python3 -I mk_sync.py "$X" "$1.json" | awk '{print $4}')
 echo "rows that differ: $N"
+# So many at once means the ledger gave its rows new numbers: the lines are renumbered first (rekey.sh), never rewritten row by row.
+if [ "${N:-0}" -gt 1500 ] && [ -z "$FORCE" ]; then echo "Too many rows differ: run tools/rekey.sh first. Nothing was changed."; rm -f "$1.json" live.json; exit 1; fi
 if [ "$N" != "0" ]; then
   scp -q -i ~/.ssh/oracle_vm "$1.json" ubuntu@40.233.96.77:stack/ && ssh -i ~/.ssh/oracle_vm ubuntu@40.233.96.77 "bash ~/stack/apply_remote.sh $1.json $1 --replace" 2>&1 | sed 's/"kinds":{[^}]*},//' | cut -c1-330
   get
