@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../utils/server';
-import { moveLines, recordExpense, recordIncome, recordRefund, recordTransfer, recordCardPayment, recordSnapshot, reverseTransaction } from '../utils/money';
+import { moveLines, replaceTransaction, recordExpense, recordIncome, recordRefund, recordTransfer, recordCardPayment, recordSnapshot, reverseTransaction } from '../utils/money';
 import { server } from '../utils/server';
 import { formatCurrency, formatDate, generateId } from '../utils/helpers';
 import { loadPending, savePending, clearPending } from '../utils/pendingScan';
@@ -648,7 +648,9 @@ export default function ScreenshotImport({ bankAccounts = [], creditCards = [], 
         let res;
         if (r.kind === 'purchase') {
           const cat = categories.find((c) => String(c.id) === String(r.category_id));
-          res = await recordExpense({ ...common, source: r.target, category_id: cat ? cat.id : null, category_name: cat ? cat.name : null }, accounts);
+          const rec = () => recordExpense({ ...common, source: r.target, category_id: cat ? cat.id : null, category_name: cat ? cat.name : null }, accounts);
+          // A pending line that posted for another amount is taken back and this one recorded in the same step.
+          res = r0.replaces_id ? await replaceTransaction(r0.replaces_id, rec) : await rec();
         } else if (r.kind === 'refund') res = await recordRefund({ ...common, target: r.target }, accounts);
         else if (r.kind === 'income') {
           const cat = categories.find((c) => String(c.id) === String(r.category_id));
@@ -1305,6 +1307,7 @@ export default function ScreenshotImport({ bankAccounts = [], creditCards = [], 
                         </div>
                         {r.was && <div className={`text-xs ${muted}`}>Was: {r.was}. Saved as a line of its own.</div>}
                         {r.action !== 'record' && r.action !== 'choose_account' && <div className={`text-xs ${muted}`}>{r.why || STATUS_TEXT[r.action]}</div>}
+                        {r.action === 'record' && r.replaces_id && <div className={`text-xs ${muted}`}>{r.why}</div>}
                         {need && (homelessRow(r) ? <div className={`text-xs ${muted}`}>No account yet: kept for later</div> : <div className="text-sm text-warning">{need}</div>)}
                         {r.doubt && <div className="text-xs text-warning">The balance shown beside this line does not fit its amount. Check it against the picture.</div>}
                         {!r.on && r.why === 'Dated after today' && <div className={`text-xs ${muted}`}>Dated after today: tick it if it has happened</div>}

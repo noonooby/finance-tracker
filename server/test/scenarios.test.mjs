@@ -2416,3 +2416,118 @@ test('one learned rule per merchant: store numbers, towns and the card processor
   relearn(uid);
   assert.equal(db.prepare("SELECT count(*) n FROM rows WHERE tbl = 'category_rules' AND user_id = ?").get(uid).n, 7);
 });
+
+test('amounts with half a cent, and many small ones, never leave a balance with more than two decimals', async () => {
+  const acct = await add('bank_accounts', { name: 'Rounding chequing', balance: 1000, account_type: 'checking' });
+  const src = `bank_account:${acct.id}`;
+  let a = await accounts();
+  for (const amount of [1.005, 49.995, 0.015, 0.1, 0.2, 33.33, 33.33, 33.34]) {
+    try { await M.recordExpense({ amount, source: src, date: '2026-11-05', description: `Half cent ${amount}` }, a); } catch (e) { assert.match(String(e.message), /cent|amount|decimal/i); }
+    a = await accounts();
+  }
+  const bal = (await get('bank_accounts', acct.id)).balance;
+  assert.equal(Math.round(bal * 100) / 100, bal, `balance ${bal}`);
+  const lines = (await db.from('transactions').select('*')).data.filter((t) => String(t.description).startsWith('Half cent'));
+  for (const t of lines) assert.equal(Math.round(t.amount * 100) / 100, t.amount, `line amount ${t.amount}`);
+  // What left the account is exactly what the lines say.
+  const out = lines.reduce((n, t) => n + Math.round(t.amount * 100), 0);
+  assert.equal(Math.round((1000 - bal) * 100), out);
+});
+
+test('amounts that are not real amounts are refused: zero, below zero, not a number, absurdly large', async () => {
+  const a = await accounts();
+  for (const amount of [0, -5, NaN, Infinity, 1e12, '12abc']) {
+    await assert.rejects(M.recordExpense({ amount, source: `bank_account:${chq.id}`, date: '2026-11-05', description: 'Bad amount' }, a), undefined, `amount ${amount}`);
+  }
+  for (const date of ['2026-02-30', '2026-13-01', 'yesterday']) {
+    await assert.rejects(M.recordExpense({ amount: 5, source: `bank_account:${chq.id}`, date, description: 'Bad date' }, a), undefined, `date ${date}`);
+  }
+  const bad = (await db.from('transactions').select('*')).data.filter((t) => ['Bad amount', 'Bad date'].includes(t.description));
+  assert.equal(bad.length, 0);
+});
+
+test('repeating dates at the edges: leap day, the end of February, the turn of the year, the clock change', () => {
+  assert.equal(S.nextDue('2028-02-29', 'yearly'), '2029-02-28');
+  assert.equal(S.nextDue('2029-02-28', 'yearly', 29), '2030-02-28');
+  assert.equal(S.nextDue('2031-02-28', 'yearly', 29), '2032-02-29');
+  assert.equal(S.nextDue('2028-01-31', 'monthly'), '2028-02-29');
+  assert.equal(S.nextDue('2028-02-29', 'monthly', 31), '2028-03-31');
+  assert.equal(S.nextDue('2027-01-30', 'monthly'), '2027-02-28');
+  assert.equal(S.nextDue('2026-12-15', 'monthly'), '2027-01-15');
+  assert.equal(S.nextDue('2026-12-31', 'quarterly'), '2027-03-31');
+  assert.equal(S.nextDue('2026-11-30', 'quarterly'), '2027-02-28');
+  // Two weeks is fourteen days, whatever the clock does in between (clocks change on 1 November 2026 and 14 March 2027).
+  assert.equal(S.nextDue('2026-10-25', 'biweekly'), '2026-11-08');
+  assert.equal(S.nextDue('2027-03-07', 'biweekly'), '2027-03-21');
+  assert.equal(S.nextDue('2026-12-28', 'weekly'), '2027-01-04');
+  // Twice a month on the 16th and the 31st: February has its last day.
+  assert.equal(S.nextDue('2027-02-16', 'semimonthly', 31), '2027-02-28');
+  assert.equal(S.nextDue('2027-02-28', 'semimonthly', 31), '2027-03-16');
+  // A date left years behind is brought to the first day on or after today, on its own day of the month.
+  assert.equal(S.rollForward('2019-01-31', 'monthly', new Date(2026, 10, 28)), '2026-11-30');
+  assert.equal(S.rollForward('2020-02-29', 'yearly', new Date(2026, 10, 28)), '2027-02-28');
+  assert.deepEqual(S.dueDatesBetween('2026-12-31', 'monthly', 31, '2027-01-01', '2027-04-30'), ['2027-01-31', '2027-02-28', '2027-03-31', '2027-04-30']);
+});
+
+test('money back in a month with nothing bought, and more money back than was spent, lowers spending below zero without breaking the budget', () => {
+  const tx = [
+    { id: 'r1', type: 'refund', status: 'active', amount: 80, date: '2026-12-02', category_id: 'shopping' },
+    { id: 'e1', type: 'expense', status: 'active', amount: 30, date: '2026-12-03', category_id: 'shopping' },
+    { id: 'x1', type: 'transfer', status: 'active', amount: 500, date: '2026-12-03' },
+    { id: 'p1', type: 'payment', status: 'active', amount: 400, date: '2026-12-04', category_id: 'credit_card_payment' },
+    { id: 'l1', type: 'loan_payment', status: 'active', amount: 300, date: '2026-12-04' },
+    { id: 'i1', type: 'income', status: 'active', amount: 2000, date: '2026-12-05', category_id: 'salary' },
+  ];
+  const spent = S.spentByCategory(tx, '2026-12-01', '2026-12-31');
+  // Only purchases and money back count: transfers, card payments, loan payments and income are not spending.
+  assert.deepEqual(spent, { shopping: -50 });
+  const b = S.budgetMonth(tx, { shopping: 100 }, [{ id: 'shopping', name: 'Shopping' }], '2026-12', new Date(2026, 11, 10));
+  // A budget never shows less than nothing spent: the whole limit is left.
+  assert.deepEqual([b[0].spent, b[0].left, b[0].over], [0, 100, false]);
+});
+
+test('the year lists money in by where it comes from, not by each wording the bank used', () => {
+  const tx = [
+    { type: 'income', amount: 3000, date: '2026-01-15', description: 'Deposit Aft INTERAC CORP.', category_name: 'Salary' },
+    { type: 'income', amount: 3000, date: '2026-01-30', description: 'payroll deposit Interac Corp.', category_name: 'Salary' },
+    { type: 'income', amount: 700, date: '2026-02-13', description: 'EFT Deposit from INTERAC CORP.', category_name: 'Salary' },
+    { type: 'income', amount: 12, date: '2026-03-31', description: 'Dividend XEQT: cash distribution, record date 2026-03-25', category_name: 'Investment activity: Dividend' },
+    { type: 'income', amount: 9, date: '2026-06-30', description: 'Dividend XDU: cash distribution, record date 2026-06-25', category_name: 'Investment activity: Dividend' },
+    { type: 'income', amount: 40, date: '2026-04-01', description: 'EFT Deposit from ACME LTD. TORONTO' },
+    { type: 'income', amount: 60, date: '2026-05-01', description: 'Deposit Aft Acme Ltd' },
+    { type: 'expense', amount: 49.6, date: '2026-05-02', description: 'Margin interest', category_name: 'Investment activity: InterestCharged' },
+  ];
+  const s = P.yearSummary(tx, 2026);
+  assert.deepEqual(s.income.by, [{ name: 'Salary', amount: 6700 }, { name: 'Acme', amount: 100 }, { name: 'Investment activity: Dividend', amount: 21 }]);
+  assert.equal(s.interest, 49.6);
+});
+
+test('a pending purchase that posts for another amount takes the place of the pending line: a tip, a pump hold, and not a second visit', async () => {
+  const { plan } = require(path.join(root, 'server', 'reader.js'));
+  const pend = (id, description, amount, date) => ({ id, type: 'expense', status: 'active', pending: true, amount, date, description, payment_method: 'credit_card', payment_method_id: 'v1' });
+  const ctx = { bankAccounts: [], creditCards: [{ id: 'v1', name: 'Visa', last4: '4321', balance: 300 }],
+    transactions: [pend('t1', 'THE KEG TORONTO', 80, '2026-11-20'), pend('t2', 'ESSO 123 ETOBICOKE', 150, '2026-11-21'), pend('t3', 'STARBUCKS', 5, '2026-11-21'), pend('t4', 'STARBUCKS', 6, '2026-11-22')] };
+  const p = plan({ kind: 'transactions', accounts: [{ name: 'Visa', last4: '4321', type: 'credit_card' }], lines: [
+    { date: '2026-11-22', merchant: 'THE KEG TORONTO', amount: 94.4, direction: 'out', type: 'purchase' },
+    { date: '2026-11-23', merchant: 'ESSO 123 ETOBICOKE', amount: 78.12, direction: 'out', type: 'purchase' },
+    { date: '2026-11-23', merchant: 'THE KEG TORONTO', amount: 310, direction: 'out', type: 'purchase' },
+    { date: '2026-11-23', merchant: 'STARBUCKS', amount: 5.5, direction: 'out', type: 'purchase' },
+    { date: '2026-11-22', merchant: 'STARBUCKS', amount: 6, direction: 'out', type: 'purchase' },
+  ] }, ctx, 's9');
+  const [tip, fuel, big, coffee, posted] = p.lines;
+  assert.deepEqual([tip.action, tip.replaces_id, tip.was_amount], ['record', 't1', 80]);
+  assert.deepEqual([fuel.action, fuel.replaces_id], ['record', 't2']);
+  // Far more than the pending amount is another visit; two pending lines that both fit decide nothing; the same amount simply posts.
+  assert.deepEqual([big.action, big.replaces_id], ['record', undefined]);
+  assert.equal(coffee.replaces_id, undefined);
+  assert.deepEqual([posted.action, posted.existing_id], ['mark_posted', 't4']);
+  // In the app: the pending line is taken back and the posted one recorded, so the card owes the posted amount once.
+  const c = await add('credit_cards', { name: 'Tip card', balance: 0, credit_limit: 1000 });
+  let a = await accounts();
+  const first = await M.recordExpense({ amount: 80, source: `credit_card:${c.id}`, date: '2026-11-20', description: 'THE KEG TORONTO', extra: { pending: true } }, a);
+  a = await accounts();
+  await M.replaceTransaction(first.transaction.id, () => M.recordExpense({ amount: 94.4, source: `credit_card:${c.id}`, date: '2026-11-22', description: 'THE KEG TORONTO' }, a));
+  assert.equal((await get('credit_cards', c.id)).balance, 94.4);
+  const live = (await db.from('transactions').select('*')).data.filter((t) => t.description === 'THE KEG TORONTO' && String(t.card_id || t.payment_method_id) === String(c.id) && t.status === 'active');
+  assert.deepEqual(live.map((t) => t.amount), [94.4]);
+});

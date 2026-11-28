@@ -567,6 +567,14 @@ function plan(reading, ctx, sourceId) {
         && sameMoney(t) && namedLike(t, l.merchant) && dayDiff(t.date, l.date) <= 7);
       if (pend) { out.action = 'mark_posted'; out.existing_id = pend.id; out.why = 'Posts the pending line already recorded'; }
     }
+    // A pending purchase that posts for another amount (a tip added at a restaurant, a hold at a gas pump released for what
+    // was pumped): the posted line takes the place of the pending one instead of standing beside it. Only when one pending
+    // line fits, and the new amount is between half of it and a third more.
+    if (out.action === 'record' && acct && !l.pending && kind === 'purchase') {
+      const fits = transactions.filter(t => t.pending && t.status === 'active' && t.type === 'expense' && String(t.payment_method_id) === String(acct.id)
+        && !sameMoney(t) && namedLike(t, l.merchant) && dayDiff(t.date, l.date) <= 7 && amount >= Number(t.amount) * 0.5 && amount <= Number(t.amount) * 1.35);
+      if (fits.length === 1) { out.replaces_id = fits[0].id; out.was_amount = Number(fits[0].amount); out.why = 'Takes the place of the pending line, which was for another amount'; }
+    }
     return out;
   });
   const balances = (reading.accounts || []).map(a => {
