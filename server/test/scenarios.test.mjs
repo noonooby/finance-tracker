@@ -2381,3 +2381,38 @@ test('money paid inside an investment account is kept apart, unless the ledger n
   const usd = file({ income: ['Investment activity: Dividend'] }); usd.lines[0].currency = 'USD';
   assert.equal(plan(usd, 'u1').rows[0].type, 'transfer');
 });
+
+test('one learned rule per merchant: store numbers, towns and the card processor in front do not make a new merchant', async () => {
+  const { relearn, userFor, db } = require(path.join(root, 'server', 'server.js'));
+  const { brandWords } = require(path.join(root, 'server', 'reader.js'));
+  assert.deepEqual(brandWords('TIM HORTONS #1769 ETOBICOKE ON'), ['tim', 'hortons']);
+  assert.deepEqual(brandWords('Klarna*Uniqlo Canada Toronto [via Klarna: Uniqlo Canada Inc.]'), ['uniqlo', 'canada']);
+  assert.deepEqual(brandWords('COSTCO GAS W524 ETOBICOKE'), ['costco', 'gas']);
+  const uid = userFor('merchants@test.local');
+  const put = db.prepare('INSERT INTO rows (tbl, id, user_id, data) VALUES (?,?,?,?)');
+  const line = (i, description, category_id, date = '2026-05-01') => put.run('transactions', `m${i}`, uid, JSON.stringify({ id: `m${i}`, user_id: uid, type: 'expense', status: 'active',
+    amount: 10, date, description, category_id, category_name: category_id }));
+  line(1, 'Uniqlo Canada Inc. Toronto CAN', 'clothes');
+  line(2, 'Uniqlo Canada POS_CA_V Concord ON', 'clothes');
+  line(3, 'KLARNA* UNIQLO CANADA VANCOUVER BC [via Klarna: Uniqlo Canada]', 'clothes');
+  line(4, 'UNIQLO EATON CENTRE', 'clothes');
+  line(5, 'TIM HORTONS #1769 ETOBICOKE', 'dining');
+  line(6, 'TIM HORTONS APP TORONTO, ON', 'dining');
+  line(7, 'COSTCO WHOLESALE W524 ETOBICOKE', 'groceries');
+  line(8, 'COSTCO GAS W524 ETOBICOKE', 'fuel');
+  line(9, 'THE HOME DEPOT #7001', 'shopping');
+  line(10, 'THE SOURCE #123', 'shopping');
+  put.run('category_rules', `rule:${uid}:netflix`, uid, JSON.stringify({ id: `rule:${uid}:netflix`, user_id: uid, key: 'netflix', merchant: 'Netflix', category_id: 'fun', source: 'set' }));
+  relearn(uid);
+  const rules = db.prepare("SELECT data FROM rows WHERE tbl = 'category_rules' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data));
+  const of = (k) => rules.find((r) => r.key === k);
+  assert.deepEqual(rules.map((r) => r.key).sort(), ['costcogas', 'costcowholesale', 'netflix', 'thehomedepot', 'thesource', 'timhortons', 'uniqlo']);
+  assert.deepEqual([of('uniqlo').merchant, of('uniqlo').uses, of('uniqlo').category_id], ['Uniqlo', 4, 'clothes']);
+  assert.equal(of('timhortons').uses, 2);
+  // The same store under another category stays its own merchant, and what the person set is left alone.
+  assert.equal(of('costcogas').category_id, 'fuel');
+  assert.equal(of('netflix').source, 'set');
+  // Working it out again changes nothing.
+  relearn(uid);
+  assert.equal(db.prepare("SELECT count(*) n FROM rows WHERE tbl = 'category_rules' AND user_id = ?").get(uid).n, 7);
+});

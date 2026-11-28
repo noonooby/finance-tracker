@@ -7,10 +7,32 @@ import { knownCategory, ownCategory, guessCategory, throughCategory } from './me
 // Same merchant key as the server (server/reader.js mkey): letters only, card-processor prefixes removed.
 export const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/[^a-z]/g, '').slice(0, 24);
 
+// The merchant behind a line's words, without what changes from one visit to the next: the card processor in front,
+// the store number, the phone number, the company form and the town. "TIM HORTONS #1769 ETOBICOKE ON" and
+// "Klarna*Uniqlo Canada Toronto [via Klarna: Uniqlo Canada Inc.]" give ["tim", "hortons"] and ["uniqlo"].
+const FORM = new Set(['inc', 'ltd', 'limited', 'corp', 'corporation', 'llc', 'co']);
+const PLACE = new Set(['cda', 'can', 'ca', 'on', 'bc', 'ab', 'qc', 'mb', 'sk', 'ns', 'nb', 'nl', 'pe', 'usa', 'us']);
+export const brandWords = (m) => {
+  let s = String(m || '');
+  const via = s.match(/\[via [^:\]]+:\s*([^\]]+)\]?/i);
+  if (via && via[1].trim().length >= 3) s = via[1];
+  s = s.toLowerCase().replace(/['’`]/g, '').replace(/^\s*(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/^\s*(purchase|plan charges|klarna|paypal)\s+/, '');
+  const cut = s.slice(3).search(/[#*]/);
+  if (cut >= 0) s = s.slice(0, cut + 3);
+  let w = s.split(/[^a-z0-9]+/).filter(Boolean);
+  const stop = w.findIndex((x, i) => i > 0 && (/\d/.test(x) || FORM.has(x) || x === 'pos'));
+  if (stop > 0) w = w.slice(0, stop);
+  w = w.filter((x, i) => !i || !/\d/.test(x));
+  while (w.length > 1 && (PLACE.has(w[w.length - 1]) || FORM.has(w[w.length - 1]))) w.pop();
+  return w;
+};
+export const bkey = (m) => brandWords(m).join('').slice(0, 24);
+export const brandName = (words) => words.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ').slice(0, 60);
+
 // The rule for a description: the same merchant key, else the longest rule key that starts the description's key
 // (so "Tim Hortons #123" finds the rule learned from "Tim Hortons"). -> rule or null
 function findRule(rules, description) {
-  const k = mkey(description);
+  const k = bkey(description);
   if (k.length < 3 || !rules || !rules.length) return null;
   const exact = rules.find((r) => r.key === k);
   if (exact) return exact;

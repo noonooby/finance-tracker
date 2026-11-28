@@ -315,14 +315,19 @@ function learnCategory(uid, t) {
   }
   if (!t || !t.category_id || !t.description || t.status === 'undone' || t.status === 'deleted') return;
   if (!['expense', 'income', 'refund'].includes(t.type)) return;
-  const key = require('./reader').mkey(t.description);
+  const { brandWords, bkey, brandName } = require('./reader');
+  let key = bkey(t.description);
   if (key.length < 3) return;
   const off = selectRows(uid, { table: 'settings', filters: [['key', 'eq', 'learn_categories']], limit: 1 })[0];
   if (off && (off.value === false || off.value === 'false')) return;
+  // One rule per merchant: a rule that already stands for this merchant (its key starts this one) and says the same is the one that counts.
+  const all = selectRows(uid, { table: 'category_rules' });
+  const over = all.filter((r) => r.key && r.key !== key && r.key.length >= 4 && key.startsWith(r.key)).sort((a, b) => b.key.length - a.key.length)[0];
+  if (over && (over.source === 'set' || String(over.category_id) === String(t.category_id))) { if (over.source === 'set') return; key = over.key; }
   const id = `rule:${uid}:${key}`;
-  const ex = selectRows(uid, { table: 'category_rules', filters: [['id', 'eq', id]], limit: 1 })[0];
+  const ex = all.find((r) => r.id === id);
   if (ex && ex.source === 'set') return;
-  const row = { key, merchant: String(t.description).slice(0, 60), category_id: t.category_id, category_name: t.category_name || null,
+  const row = { key, merchant: ex ? ex.merchant : brandName(brandWords(t.description)), category_id: t.category_id, category_name: t.category_name || null,
     source: 'learned', uses: ex && String(ex.category_id) === String(t.category_id) ? (Number(ex.uses) || 0) + 1 : 1, last_date: t.date || today() };
   if (ex) db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...ex, ...row, updated_at: now() }), 'category_rules', id, uid);
   else db.prepare('INSERT INTO rows (tbl, id, user_id, data) VALUES (?,?,?,?)').run('category_rules', id, uid, JSON.stringify({ id, user_id: uid, ...row, created_at: now(), updated_at: now() }));
@@ -602,6 +607,58 @@ function rekeyHistory(uid, map) {
   });
 }
 
+// What was learned is worked out again from the lines themselves, one rule per merchant. A merchant's newest line says its
+// category. Names that are the same merchant under one category become one rule: "Uniqlo Canada Toronto" and "Uniqlo Canada
+// Vancouver" are "Uniqlo Canada". Rules the person set themselves are left as they are.
+const WIDE = new Set(['canada', 'canadian', 'the', 'city', 'store', 'shop', 'cafe', 'restaurant', 'pizza', 'great', 'big', 'la', 'le', 'st', 'saint', 'new',
+  'toronto', 'ontario', 'royal', 'international', 'global', 'first', 'national', 'super', 'best', 'home', 'air', 'bank', 'payment', 'online', 'www']);
+function relearn(uid) {
+  const { brandWords, brandName } = require('./reader');
+  const off = selectRows(uid, { table: 'settings', filters: [['key', 'eq', 'learn_categories']], limit: 1 })[0];
+  if (off && (off.value === false || off.value === 'false')) return 0;
+  const by = new Map();
+  const lines = selectRows(uid, { table: 'transactions' }).filter((t) => ['expense', 'income', 'refund'].includes(t.type) && t.description && t.status === 'active')
+    .sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  for (let t of lines) {
+    if (Array.isArray(t.splits) && t.splits.length) { const big = [...t.splits].sort((a, b) => Number(b.amount) - Number(a.amount))[0]; t = { ...t, category_id: big.category_id, category_name: big.category_name }; }
+    if (!t.category_id) continue;
+    const words = brandWords(t.description), k = words.join('');
+    if (k.length < 3) continue;
+    const was = by.get(k);
+    by.set(k, { words, category_id: String(t.category_id), category_name: t.category_name || null, last_date: t.date,
+      uses: was && was.category_id === String(t.category_id) ? was.uses + 1 : 1 });
+  }
+  // The same first word under the same category: what the names have in common is the merchant.
+  const groups = new Map();
+  for (const r of by.values()) { const g = `${r.category_id}|${r.words[0]}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+  const rules = new Map();
+  const keep = (r) => {
+    const key = r.words.join('').slice(0, 24), was = rules.get(key);
+    if (!was || was.last_date < r.last_date || was.category_id === r.category_id) rules.set(key, { ...r, key, uses: r.uses + (was && was.category_id === r.category_id ? was.uses : 0), last_date: was && was.last_date > r.last_date ? was.last_date : r.last_date });
+  };
+  for (const list of groups.values()) {
+    let common = list[0].words;
+    for (const r of list) { let i = 0; while (i < common.length && i < r.words.length && common[i] === r.words[i]) i++; common = common.slice(0, i); }
+    const one = list.length > 1 && common.join('').length >= 4 && !(common.length === 1 && WIDE.has(common[0]));
+    if (!one) { for (const r of list) keep(r); continue; }
+    const newest = list.reduce((a, b) => (a.last_date >= b.last_date ? a : b));
+    keep({ ...newest, words: common, uses: list.reduce((n, r) => n + r.uses, 0) });
+  }
+  const mine = selectRows(uid, { table: 'category_rules' });
+  const fixed = new Set(mine.filter((r) => r.source === 'set').map((r) => r.key));
+  db.prepare("DELETE FROM rows WHERE tbl = 'category_rules' AND user_id = ? AND coalesce(json_extract(data, '$.source'), '') != 'set'").run(uid);
+  const put = db.prepare('INSERT OR REPLACE INTO rows (tbl, id, user_id, data) VALUES (?,?,?,?)');
+  let n = 0;
+  for (const r of rules.values()) {
+    if (fixed.has(r.key)) continue;
+    const id = `rule:${uid}:${r.key}`;
+    put.run('category_rules', id, uid, JSON.stringify({ id, user_id: uid, key: r.key, merchant: brandName(r.words), category_id: r.category_id, category_name: r.category_name,
+      source: 'learned', uses: r.uses, last_date: r.last_date, created_at: now(), updated_at: now() }));
+    n++;
+  }
+  return n;
+}
+
 function mergeTwinCategories(uid) {
   const cats = selectRows(uid, { table: 'categories' }).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
   const keep = new Map(), into = new Map();
@@ -753,7 +810,6 @@ function importHistory(uid, file, opts = {}) {
     }
     let heldRows = null;
     const held = () => { if (!heldRows) { heldRows = new Set(); for (const t of selectRows(uid, { table: 'transactions' })) if (t.source === 'import') for (const x of Array.isArray(t.external_ids) && t.external_ids.length ? t.external_ids : [t.external_id]) heldRows.add(String(x)); } return heldRows; };
-    const rules = new Map();
     for (const r of p.rows) {
       if (fresh.has(r.id)) {
         put.run('transactions', r.id, uid, JSON.stringify({ ...r, user_id: uid }));
@@ -780,29 +836,11 @@ function importHistory(uid, file, opts = {}) {
         put.run('transactions', r.id, uid, JSON.stringify({ ...r, user_id: uid }));
         out.lines++;
       }
-      // What each merchant's category is: the newest line from it decides, as when lines are saved one at a time.
-      if (!r.category_id || !['expense', 'income', 'refund'].includes(r.type)) continue;
-      const key = require('./reader').mkey(r.description);
-      if (key.length < 3) continue;
-      const was = rules.get(key);
-      rules.set(key, { key, merchant: String(r.description).slice(0, 60), category_id: r.category_id, category_name: r.category_name || null, source: 'learned',
-        uses: was && was.category_id === r.category_id ? was.uses + 1 : 1, last_date: r.date });
-    }
-    for (const r of rules.values()) {
-      const id = `rule:${uid}:${r.key}`;
-      if (has('category_rules', id)) {
-        // A corrected line corrects what was learned from it, unless the person set that merchant's category themselves.
-        const ex = opts.replace && selectRows(uid, { table: 'category_rules', filters: [['id', 'eq', id]], limit: 1 })[0];
-        if (ex && ex.source !== 'set' && String(ex.category_id) !== String(r.category_id)) {
-          db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...ex, category_id: r.category_id, category_name: r.category_name, updated_at: now() }), 'category_rules', id, uid);
-          out.rules++;
-        }
-        continue;
-      }
-      put.run('category_rules', id, uid, JSON.stringify({ id, user_id: uid, ...r, created_at: now(), updated_at: now() }));
-      out.rules++;
     }
     out.merged = mergeTwinCategories(uid);
+    // What each merchant's category is follows the lines as they now are.
+    const before = selectRows(uid, { table: 'category_rules' }).length;
+    out.rules = Math.abs(relearn(uid) - before);
     return out;
   });
 }
@@ -1501,4 +1539,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, importHistory, rekeyHistory, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, importHistory, rekeyHistory, relearn, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };

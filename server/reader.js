@@ -44,6 +44,27 @@ A year missing from a date: use YEAR_NOW unless that puts the date in the future
 const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/[^a-z]/g, '').slice(0, 24);
 // Two names for one merchant: the same key, or one is the start of the other (a statement says "TIM HORTONS #1634 NORTH YORK",
 // the bank's app says "Tim Hortons").
+// The merchant behind a line's words, without what changes from one visit to the next: the card processor in front,
+// the store number, the phone number, the company form and the town. "TIM HORTONS #1769 ETOBICOKE ON" and
+// "Klarna*Uniqlo Canada Toronto [via Klarna: Uniqlo Canada Inc.]" give ["tim", "hortons"] and ["uniqlo"].
+const FORM = new Set(['inc', 'ltd', 'limited', 'corp', 'corporation', 'llc', 'co']);
+const PLACE = new Set(['cda', 'can', 'ca', 'on', 'bc', 'ab', 'qc', 'mb', 'sk', 'ns', 'nb', 'nl', 'pe', 'usa', 'us']);
+const brandWords = (m) => {
+  let s = String(m || '');
+  const via = s.match(/\[via [^:\]]+:\s*([^\]]+)\]?/i);
+  if (via && via[1].trim().length >= 3) s = via[1];
+  s = s.toLowerCase().replace(/['’`]/g, '').replace(/^\s*(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/^\s*(purchase|plan charges|klarna|paypal)\s+/, '');
+  const cut = s.slice(3).search(/[#*]/);
+  if (cut >= 0) s = s.slice(0, cut + 3);
+  let w = s.split(/[^a-z0-9]+/).filter(Boolean);
+  const stop = w.findIndex((x, i) => i > 0 && (/\d/.test(x) || FORM.has(x) || x === 'pos'));
+  if (stop > 0) w = w.slice(0, stop);
+  w = w.filter((x, i) => !i || !/\d/.test(x));
+  while (w.length > 1 && (PLACE.has(w[w.length - 1]) || FORM.has(w[w.length - 1]))) w.pop();
+  return w;
+};
+const bkey = (m) => brandWords(m).join('').slice(0, 24);
+const brandName = (words) => words.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join(' ').slice(0, 60);
 const sameMerchant = (a, b) => { const x = mkey(a), y = mkey(b); return !!x && !!y && (x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)))); };
 // A saved line is the one a picture shows when any of the names kept for it fits (a movement between two accounts keeps both sides' words).
 const namedLike = (t, merchant) => [t.description, t.notes, ...(Array.isArray(t.texts) ? t.texts : [])].some((s) => s && sameMerchant(s, merchant));
@@ -875,4 +896,4 @@ async function readScore(body, ctx) {
   return p;
 }
 
-module.exports = { sameBank, bankFit, tidy, money, day, loose, settled, read, readSet, together, plan, resolveAccount, nameFits, noteAccount, sameAccounts, mkey, cleanNote, readPay, planPay, readScore, planScore };
+module.exports = { brandWords, bkey, brandName, sameBank, bankFit, tidy, money, day, loose, settled, read, readSet, together, plan, resolveAccount, nameFits, noteAccount, sameAccounts, mkey, cleanNote, readPay, planPay, readScore, planScore };

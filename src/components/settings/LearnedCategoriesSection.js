@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Sparkles, Trash2, Lock, Unlock } from 'lucide-react';
 import { server } from '../../utils/server';
 import { showToast } from '../../utils/toast';
-import { mkey } from '../../utils/categoryRules';
+import { bkey, brandWords, brandName } from '../../utils/categoryRules';
 import { useFinanceData } from '../../hooks/useFinanceData';
 import SettingsSection, { inputClass } from './SettingsSection';
 
@@ -32,12 +32,12 @@ export default function LearnedCategoriesSection({ expanded, onToggle, categorie
     setCategoryRules(categoryRules.filter((r) => r.id !== rule.id));
   };
   const add = async () => {
-    const key = mkey(newMerchant);
+    const key = bkey(newMerchant);
     if (key.length < 3) return showToast.error('Enter a merchant name with at least 3 letters.');
     if (!newCategory) return showToast.error('Choose a category.');
     const existing = categoryRules.find((r) => r.key === key);
     if (existing) { await save(existing, { category_id: newCategory, source: 'set' }); setNewMerchant(''); return; }
-    const row = { key, merchant: newMerchant.trim().slice(0, 60), category_id: newCategory, source: 'set', uses: 0 };
+    const row = { key, merchant: brandName(brandWords(newMerchant)) || newMerchant.trim().slice(0, 60), category_id: newCategory, source: 'set', uses: 0 };
     const { data, error } = await server.from('category_rules').insert(row).select().single();
     if (error) return showToast.error(error.message);
     setCategoryRules([...categoryRules, data]);
