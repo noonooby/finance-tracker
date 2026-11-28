@@ -688,6 +688,20 @@ function relearn(uid) {
   return n;
 }
 
+// A category that came with the ledger and now has nothing under it (the ledger renamed or emptied it) is taken away.
+// Ones the app starts with and ones the person made are left.
+function dropEmptyImported(uid) {
+  let n = 0;
+  for (const c of selectRows(uid, { table: 'categories' })) {
+    if (!/^h_/.test(String(c.id))) continue;
+    const used = db.prepare("SELECT count(*) n FROM rows WHERE user_id = ? AND tbl != 'categories' AND instr(data, ?) > 0").get(uid, `"${c.id}"`).n;
+    if (used) continue;
+    db.prepare("DELETE FROM rows WHERE tbl = 'categories' AND id = ? AND user_id = ?").run(String(c.id), uid);
+    n++;
+  }
+  return n;
+}
+
 function mergeTwinCategories(uid) {
   const cats = selectRows(uid, { table: 'categories' }).sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || '')));
   const keep = new Map(), into = new Map();
@@ -781,9 +795,18 @@ function importHistory(uid, file, opts = {}) {
       const since = newest ? new Date(Date.parse(newest) - 200 * 864e5).toISOString().slice(0, 10) : '';
       const recent = all.filter((t) => t.date >= since);
       for (const b of selectRows(uid, { table: 'bills' })) {
-        if (b.status !== 'active' || b.source !== 'import' || !String(b.key || '').startsWith('import:')) continue;
+        if (b.status !== 'active' || b.source !== 'import') continue;
+        // Purchases count for a bill only on the account the bill is paid from. A bill tied to a merchant that was never
+        // charged there (another merchant with the same amount) is untied and looked at again.
+        const mine = b.payment_method_id ? recent.filter((t) => String(t.payment_method_id) === String(b.payment_method_id)) : recent;
+        if (!String(b.key || '').startsWith('import:')) {
+          if (!b.payment_method_id || mine.some((t) => mkey(t.description) === b.key)) continue;
+          b.key = `import:${String(b.id).replace(/^h_/, '').replace(/_[^_]+$/, '')}`;
+          db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(b), 'bills', String(b.id), uid);
+          out.bills_untied = (out.bills_untied || 0) + 1;
+        }
         const want = mkey(String(b.name).split('(')[0]).slice(0, 12), byName = new Map(), byAmount = new Map();
-        for (const t of recent) {
+        for (const t of mine) {
           const k = mkey(t.description);
           if (k.length < 4) continue;
           if (want.length >= 6 && k.includes(want)) byName.set(k, (byName.get(k) || 0) + 1);
@@ -870,6 +893,7 @@ function importHistory(uid, file, opts = {}) {
     // What each merchant's category is follows the lines as they now are.
     const before = selectRows(uid, { table: 'category_rules' }).length;
     out.rules = Math.abs(relearn(uid) - before);
+    out.emptied = dropEmptyImported(uid);
     return out;
   });
 }
@@ -1568,4 +1592,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, importHistory, rekeyHistory, relearn, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, importHistory, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
