@@ -57,6 +57,10 @@ const brandWords = (m) => {
   const cut = s.slice(3).search(/[#*]/);
   if (cut >= 0) s = s.slice(0, cut + 3);
   let w = s.split(/[^a-z0-9]+/).filter(Boolean);
+  while (w.length > 1 && ['dd', 'sq', 'sp', 'tst'].includes(w[0])) w.shift();
+  // A delivery service with the restaurant run into its name ("DOORDASHPIZZAHUT DOWNTOWN"): the service, then the restaurant.
+  const run = w.length && w[0].match(/^(doordash|skipthedishes|ubereats|instacart)(.+)$/);
+  if (run) w = [run[1], run[2]];
   const stop = w.findIndex((x, i) => i > 0 && (/\d/.test(x) || FORM.has(x) || x === 'pos'));
   if (stop > 0) w = w.slice(0, stop);
   w = w.filter((x, i) => !i || !/\d/.test(x));
