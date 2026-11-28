@@ -35,6 +35,8 @@ for l in live['lines']:
     if l['source'] != 'import' or l['updated_at'] or l['undone'] or len(l['external_ids']) != 1: continue
     r = by.get(str(l['external_ids'][0]))
     if not r or r['transfer_id'] or not round(r['amount'] * 100): continue
+    # The words of a purchase, income or money back are the ledger's words for that row.
+    if l['type'] in ('expense', 'income', 'refund') and l.get('description') != ((r['description'] or '').strip()[:200] or 'No description'): want.add(str(r['id']))
     cat = (r['category'] or '').lower(); cad = (r.get('currency') or 'CAD').upper() == 'CAD'
     counted = cad and (cat in earns or cat in costs)
     should = None if not counted else 'income' if cat in earns and r['amount'] > 0 else 'expense' if r['amount'] < 0 else 'refund'

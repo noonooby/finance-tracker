@@ -58,6 +58,7 @@ function check(ledger, live) {
       if (!r) { labels++; if (labels <= 10) say(`line ${l.id} stands for row ${x}, which the file does not have`); return; }
       const has = i === 0 ? l.ledger_category : l.side_labels && x in l.side_labels ? l.side_labels[x] : undefined;
       if (has !== undefined && (has || null) !== (r.category || null)) { labels++; if (labels <= 10) say(`row ${x} (${r.date}, ${r.amount}): the file says "${r.category}", the app has "${has}"`); }
+      if (ids.length === 1 && ['expense', 'income', 'refund'].includes(l.type) && l.description !== undefined && l.description !== (String(r.description || '').trim().slice(0, 200) || 'No description')) { labels++; if (labels <= 10) say(`row ${x}: the file's words are "${r.description}", the app has "${l.description}"`); }
       if (i === 0 && r.date !== l.date) { labels++; if (labels <= 10) say(`row ${x}: the file's day is ${r.date}, the app has ${l.date}`); }
     });
     // Rows on one line belong together in the file too.
