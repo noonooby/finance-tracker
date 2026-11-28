@@ -2617,3 +2617,12 @@ test('pay-later plans under one account become bills tied to it, and interest pu
   assert.equal(cost(new Date(2026, 10, 28)), 0);
   assert.ok(cost(new Date(2027, 7, 31)) > 100);
 });
+
+test('a bill that ends: its last instalment is the last day it falls due', () => {
+  const bill = { id: 'k', name: 'Klarna: shirt', amount: 54.79, frequency: 'biweekly', next_date: '2026-12-05', end_date: '2027-01-02', status: 'active', key: 'x' };
+  const dates = (today, end) => F.billDates([bill], [], today, end).map((x) => x.date);
+  assert.deepEqual(dates(new Date(2026, 10, 28), '2027-03-31'), ['2026-12-05', '2026-12-19', '2027-01-02']);
+  assert.deepEqual(dates(new Date(2027, 1, 1), '2027-03-31'), []);
+  // With no end it keeps going.
+  assert.equal(F.billDates([{ ...bill, end_date: null }], [], new Date(2026, 10, 28), '2027-03-31').length, 9);
+});

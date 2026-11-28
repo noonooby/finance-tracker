@@ -113,6 +113,8 @@ function dueFor(rows, today, soon) {
     let d = String(b.next_date).slice(0, 10);
     const anchor = parse(d) ? parse(d).getDate() : undefined;
     for (let i = 0; d && d < today && i < 600; i++) d = nextBill(d, b.frequency, anchor);
+    // A bill that has ended is not reminded of.
+    if (b.end_date && d && d > String(b.end_date).slice(0, 10)) continue;
     // Already recorded (same merchant within 4 days, amount within 15%): no reminder.
     const at = parse(d);
     const paid = at && rows('transactions').some((t) => t.type === 'expense' && t.status !== 'undone' && t.status !== 'deleted'

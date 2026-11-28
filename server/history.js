@@ -256,6 +256,8 @@ function plan(file, uid, known) {
       ...(onLoan ? { payment_method: 'loan', payment_method_id: onLoan.id, payment_method_name: onLoan.name } : {}),
       ...(onBank ? { payment_method: 'bank_account', payment_method_id: onBank.id, payment_method_name: onBank.name } : {}),
       ...(loanOf ? { loan_id: loanOf.id } : {}),
+      // The last day it falls due, when the file says it ends (the last instalment of a plan).
+      ...(isDay(s.until) ? { end_date: s.until } : {}),
       source: 'import', notes: [s.pay_from ? `Paid from ${String(s.pay_from).slice(0, 80)}${s.autopay ? ', by itself' : ''}.` : '', isDay(s.until) ? `Ends ${s.until}.` : '', String(s.note || '').slice(0, 220)].filter(Boolean).join(' ') || null });
   }
 

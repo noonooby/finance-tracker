@@ -283,14 +283,16 @@ export function billDates(bills, transactions, today, end) {
   const t = iso(today), out = [];
   for (const b of bills || []) {
     if (b.status !== 'active' || !b.next_date) continue;
+    // A bill that ends (the last instalment of a plan) has no due day after its last one.
+    const last = b.end_date ? String(b.end_date).slice(0, 10) : '9999-12-31';
     // the last due day before today counts when it is not recorded yet (it may be a day or two late)
     let d = String(b.next_date).slice(0, 10), prev = null;
     // Due one time: it is shown on its day, and stays shown after it until its payment is recorded.
     if (b.frequency === 'once') { const paid = billPaid(b, transactions, d); if (d <= end && (d >= t || !paid)) out.push({ bill: b, date: d, paid: d < t ? null : paid }); continue; }
     const anchor = dayOfMonth(d);
     for (let i = 0; d < t && i < 600; i++) { prev = d; d = nextBillDate(d, b.frequency, anchor); }
-    if (prev && (today - parse(prev)) / dayMs <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
-    for (let i = 0; d && d <= end && i < 60; i++) { out.push({ bill: b, date: d, paid: billPaid(b, transactions, d) }); d = nextBillDate(d, b.frequency, anchor); }
+    if (prev && prev <= last && (today - parse(prev)) / dayMs <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
+    for (let i = 0; d && d <= end && d <= last && i < 60; i++) { out.push({ bill: b, date: d, paid: billPaid(b, transactions, d) }); d = nextBillDate(d, b.frequency, anchor); }
   }
   return out;
 }
