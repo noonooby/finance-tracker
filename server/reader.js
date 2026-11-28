@@ -53,7 +53,10 @@ const brandWords = (m) => {
   let s = String(m || '');
   const via = s.match(/\[via [^:\]]+:\s*([^\]]+)\]?/i);
   if (via && via[1].trim().length >= 3) s = via[1];
-  s = s.toLowerCase().replace(/['’`]/g, '').replace(/^\s*(sq|sp|tst|dd|klarna|paypal|pp)\s*\*\s*/, '').replace(/^\s*(purchase|plan charges|klarna|paypal|refund|sq|sp|tst|dd|www)\s+(?=\S)/, '').replace(/^www\.|\.(com|ca)\b/g, ' ');
+  s = s.toLowerCase().replace(/['’`]/g, '').replace(/^\s*(sq|sp|tst|dd|klarna|paypal|pp)\s*\*\s*/, '').replace(/^\s*(purchase|plan charges|klarna|paypal|refund|sq|sp|tst|dd|www)\s+(?=\S)/, '').replace(/^www\.|\.(com|ca)\b/g, ' ')
+    // How it was paid is not who was paid: "Interac purchase", "POS purchase APOS", "Visa debit purchase" in front, "on Apple Pay" behind.
+    .replace(/^\s*((interac|pos|visa debit|debit|contactless|online|recurring)\s+)?(purchase|merchandise)\s+([afe]?pos\s+)?(?=\S)/, '').replace(/^\s*spend prepaid\s+(?=\S)/, '')
+    .replace(/\s+(on\s+)?\(?apple\s*pay?\)?\s*$/, '');
   const cut = s.slice(3).search(/[#*]/);
   if (cut >= 0) s = s.slice(0, cut + 3);
   let w = s.split(/[^a-z0-9]+/).filter(Boolean);

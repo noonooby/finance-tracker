@@ -628,21 +628,50 @@ function relearn(uid) {
     by.set(k, { words, category_id: String(t.category_id), category_name: t.category_name || null, last_date: t.date,
       uses: was && was.category_id === String(t.category_id) ? was.uses + 1 : 1 });
   }
-  // The same first word under the same category: what the names have in common is the merchant.
-  const groups = new Map();
-  for (const r of by.values()) { const g = `${r.category_id}|${r.words[0]}`; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+  // A word that ends the names of many different merchants is a town or a kind of place ("Toronto", "Etobicoke", "Restaurant"),
+  // not part of any one merchant's name: it is left off the end. The lines themselves say which words those are.
+  const tails = new Map();
+  for (const r of by.values()) if (r.words.length > 1) { const w = r.words[r.words.length - 1]; if (!tails.has(w)) tails.set(w, new Set()); tails.get(w).add(r.words[0]); }
+  const place = new Set([...tails].filter(([, firsts]) => firsts.size >= 4).map(([w]) => w));
+  const all = [];
+  for (const r of by.values()) { const words = [...r.words]; while (words.length > 1 && place.has(words[words.length - 1])) words.pop(); all.push({ ...r, words }); }
   const rules = new Map();
   const keep = (r) => {
     const key = r.words.join('').slice(0, 24), was = rules.get(key);
-    if (!was || was.last_date < r.last_date || was.category_id === r.category_id) rules.set(key, { ...r, key, uses: r.uses + (was && was.category_id === r.category_id ? was.uses : 0), last_date: was && was.last_date > r.last_date ? was.last_date : r.last_date });
+    if (key.length < 3) return;
+    const same = was && was.category_id === r.category_id;
+    if (!was || same || was.last_date < r.last_date) rules.set(key, { ...r, key, words: was && same && was.words.length < r.words.length ? was.words : r.words,
+      uses: r.uses + (same ? was.uses : 0), last_date: was && was.last_date > r.last_date ? was.last_date : r.last_date });
   };
-  for (const list of groups.values()) {
-    let common = list[0].words;
-    for (const r of list) { let i = 0; while (i < common.length && i < r.words.length && common[i] === r.words[i]) i++; common = common.slice(0, i); }
-    const one = list.length > 1 && common.join('').length >= 4 && !(common.length === 1 && WIDE.has(common[0]));
-    if (!one) { for (const r of list) keep(r); continue; }
-    const newest = list.reduce((a, b) => (a.last_date >= b.last_date ? a : b));
-    keep({ ...newest, words: common, uses: list.reduce((n, r) => n + r.uses, 0) });
+  // Names under one category that start the same are one merchant, named by what they have in common. Where that is only a
+  // word many merchants start with ("Pizza", "The"), the next word decides: "Pizza Hut Dundas" joins "Pizza Hut", not "Pizza Nova".
+  const fold = (list, depth) => {
+    const groups = new Map();
+    for (const r of list) { const g = r.words[depth] === undefined ? '' : r.words[depth]; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(r); }
+    for (const [g, group] of groups) {
+      if (g === '' || group.length < 2) { for (const r of group) keep(r); continue; }
+      let common = group[0].words;
+      for (const r of group) { let i = 0; while (i < common.length && i < r.words.length && common[i] === r.words[i]) i++; common = common.slice(0, i); }
+      if (common.join('').length >= 4 && !(common.length === 1 && WIDE.has(common[0]))) {
+        const newest = group.reduce((x, y) => (x.last_date >= y.last_date ? x : y));
+        keep({ ...newest, words: common, uses: group.reduce((n, r) => n + r.uses, 0) });
+      } else fold(group, depth + 1);
+    }
+  };
+  const cats = new Map();
+  for (const r of all) { if (!cats.has(r.category_id)) cats.set(r.category_id, []); cats.get(r.category_id).push(r); }
+  for (const list of cats.values()) fold(list, 0);
+  // The same name written with and without its spaces, or with more run on behind it ("Strava", "Stravacom"; "Shoppers Drug",
+  // "Shoppersdrugmart"): the shorter one is the merchant.
+  const keys = [...rules.keys()].sort((x, y) => x.length - y.length);
+  for (const k of keys) {
+    const r = rules.get(k);
+    if (!r) continue;
+    const into = keys.find((s) => s.length >= 5 && s.length < k.length && k.startsWith(s) && rules.has(s) && rules.get(s).category_id === r.category_id && !(rules.get(s).words.length === 1 && WIDE.has(s)));
+    if (!into) continue;
+    const p = rules.get(into);
+    rules.set(into, { ...p, uses: p.uses + r.uses, last_date: p.last_date > r.last_date ? p.last_date : r.last_date });
+    rules.delete(k);
   }
   const mine = selectRows(uid, { table: 'category_rules' });
   const fixed = new Set(mine.filter((r) => r.source === 'set').map((r) => r.key));
