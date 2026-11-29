@@ -2310,6 +2310,32 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   assert.equal(ex.lines.find((l) => l.external_id === '1').moves[0].amount, -4.5);
   const later = await (await realFetch(`${base}/api/export?since=2020-01-01T00:00:00Z`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json();
   assert.equal(later.lines.length, 0);
+  // The ledger sends its whole file, packed: only what differs is corrected, the answer says how the check came out.
+  const zlib = require('zlib');
+  const push = (body, key = 'k'.repeat(40), packed = true) => realFetch(`${base}/api/ledger-changes`, { method: 'POST', headers: { 'x-export-key': key, 'content-type': 'application/json', 'x-batch': 'abc123', ...(packed ? { 'content-encoding': 'gzip' } : {}) }, body: packed ? zlib.gzipSync(JSON.stringify(body)) : JSON.stringify(body) });
+  assert.equal((await push({ accounts: file.accounts, lines: file.lines }, 'wrong')).status, 401);
+  assert.equal((await push({ accounts: [], lines: [] })).status, 400);
+  const now_ = (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines;
+  const held = (id) => now_.find((l) => l.external_ids.includes(id));
+  // The file as the app holds it now, with one coffee put under another category in the ledger.
+  const sent = { ...file, lines: file.lines.map((l) => ({ ...l, category: held(l.id) && held(l.id).external_id === l.id ? held(l.id).ledger_category : l.category, description: held(l.id) && held(l.id).external_ids.length === 1 ? held(l.id).description : l.description })) };
+  sent.lines[0] = { ...sent.lines[0], category: 'Coffee shops' };
+  const first = await (await push(sent)).json();
+  assert.equal(first.batch, 'abc123');
+  assert.ok(first.differed >= 1 && first.differed < 5, `differed ${first.differed}`);
+  assert.deepEqual(first.refused, []);
+  assert.deepEqual(first.check.differences, []);
+  assert.equal((await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines.find((l) => l.external_id === '1').ledger_category, 'Coffee shops');
+  assert.ok(fs.readdirSync(path.join(dir, 'ledger-push-copies')).length >= 1, 'a copy of the database is kept first');
+  // Sent again, unpacked: nothing more to correct.
+  const again2 = await (await push(sent, 'k'.repeat(40), false)).json();
+  assert.ok(again2.differed <= first.differed - 1 && again2.check.ok, JSON.stringify(again2).slice(0, 300));
+  // A file whose rows all carry new numbers changes nothing.
+  const many = { ...sent, lines: Array.from({ length: 1600 }, (_, i) => ({ ...sent.lines[0], id: `n${i}` })) };
+  const no = await push(many);
+  assert.equal(no.status, 409);
+  assert.match((await no.json()).error, /row ids shifted/);
+  assert.equal((await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines.find((l) => l.external_id === '1').ledger_category, 'Coffee shops');
   fs.rmSync(path.join(dir, 'export.key')); fs.rmSync(path.join(dir, 'export.user'));
 });
 

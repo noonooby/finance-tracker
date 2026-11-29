@@ -914,7 +914,8 @@ function importHistory(uid, file, opts = {}) {
 // Each line says which accounts it moved and by how much, signed as that account's own statement would show it
 // (above zero is money into the account; a purchase on a card is below zero).
 const exportFile = (name) => path.join(path.dirname(process.env.DB_PATH || path.join(__dirname, 'finance.db')), name);
-function exportFor(req, since) {
+// Who the key in the request stands for. Anything else is refused.
+function exportUser(req) {
   let key = '', who = '';
   try { key = fs.readFileSync(exportFile('export.key'), 'utf8').trim(); who = fs.readFileSync(exportFile('export.user'), 'utf8').trim(); } catch { fail(404, 'Not found'); }
   const given = String(req.headers['x-export-key'] || '');
@@ -922,7 +923,11 @@ function exportFor(req, since) {
   if (key.length < 32 || !crypto.timingSafeEqual(a, b)) fail(401, 'Not allowed');
   const u = db.prepare('SELECT id FROM users WHERE lower(email) = lower(?)').get(who);
   if (!u) fail(404, 'Not found');
-  const uid = u.id, accounts = [], byId = new Map();
+  return u.id;
+}
+const exportFor = (req, since) => exportData(exportUser(req), since);
+function exportData(uid, since) {
+  const accounts = [], byId = new Map();
   for (const table of Object.keys(MONEY_FIELDS)) for (const r of selectRows(uid, { table })) {
     const owes = table === 'credit_cards' || table === 'loans';
     const acct = { id: r.id, key: r.external_key || null, table, name: r.name, institution: r.institution || null, last4: r.last4 || null, balance: Number(r.balance) || 0, owed: owes, credit_limit: Number(r.credit_limit) > 0 ? Number(r.credit_limit) : null, limit_at_least: Number(r.limit_at_least) > 0 ? Number(r.limit_at_least) : null,
@@ -944,6 +949,38 @@ function exportFor(req, since) {
       source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null });
   }
   return { as_of: now(), since: from || null, accounts, lines };
+}
+
+// ---------- the ledger sends its file ----------
+// POST /api/ledger-changes with the same key: the body is the ledger's whole file. The app finds what it holds
+// differently, keeps a copy of the database, corrects those lines by the rules a correction always follows (a line
+// changed here stays as the person made it), then checks itself against the file and says how it came out.
+// When very many rows differ the ledger has given its rows new numbers: nothing is changed.
+const PUSH_MOST = 1500;
+function keepCopy() {
+  const dir = exportFile('ledger-push-copies');
+  fs.mkdirSync(dir, { recursive: true });
+  const name = path.join(dir, `finance.db.${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`);
+  if (!fs.existsSync(name)) db.exec(`VACUUM INTO '${name.replace(/'/g, "''")}'`);
+  const all = fs.readdirSync(dir).filter((f) => f.startsWith('finance.db.')).sort();
+  for (const f of all.slice(0, Math.max(0, all.length - 10))) fs.rmSync(path.join(dir, f), { force: true });
+}
+function ledgerPush(req, b) {
+  const uid = exportUser(req);
+  if (!Array.isArray(b.accounts) || !Array.isArray(b.lines) || !b.lines.length || !b.accounts.length) fail(400, 'That is not a ledger file.');
+  const batch = String(req.headers['x-batch'] || b.batch || '').replace(/[^\w-]/g, '').slice(0, 64) || null;
+  const file = require('./ledger-sync').differing(b, exportData(uid));
+  const differed = file.lines.length;
+  if (differed > PUSH_MOST) fail(409, `row ids shifted: ${differed} rows differ, nothing was changed`);
+  // What would be left out is found before anything is written.
+  const refused = require('./history').plan(file, uid).problems.map((p) => ({ external_id: (String(p).match(/^Line (\S+) left out/) || [])[1] || null, reason: String(p).slice(0, 200) }));
+  keepCopy();
+  const out = importHistory(uid, file, { replace: true });
+  tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
+  const check = require('./ledger-check').check(b, exportData(uid));
+  if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
+  return { batch, differed, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
+    check: { ok: check.ok, differences: check.differences, ledger_rows: check.ledger_rows, lines: check.lines, added_since: check.added_since, changed_since: check.changed_since } };
 }
 
 // ---------- lines on the wrong account ----------
@@ -1363,6 +1400,7 @@ const build = () => {
   return buildName;
 };
 route('GET', '/api/export', (req, b, m, url) => exportFor(req, url.searchParams.get('since')));
+route('POST', '/api/ledger-changes', (req, b) => ledgerPush(req, b));
 route('GET', '/api/config', () => ({ google: !!(G_ID && G_SECRET), dev: !!DEV_USER, ai: require('./models').ready(), build: build() }));
 // The Gemini key: whether it is set and whether this user may set it. Never the key itself.
 route('GET', '/api/gemini-key', (req) => { const u = authUser(req); const ks = require('./keystore'); return { set: ks.isSet(), canSet: !ks.isSet() && ks.mayManage(db, u) }; });
@@ -1488,8 +1526,17 @@ const server = http.createServer(async (req, res) => {
   const began = Date.now();
   let what = '';
   try {
+    // The ledger's file is large and comes packed: it is taken only from the holder of the key, asked before any of it is read.
+    const ledger = req.method === 'POST' && url.pathname === '/api/ledger-changes';
+    if (ledger) exportUser(req);
     let raw = '', size = 0;
-    for await (const c of req) { size += c.length; if (size > LIMIT) { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end('{"error":"That request is too large."}'); req.destroy(); return; } raw += c; }
+    const parts = [];
+    for await (const c of req) { size += c.length; if (size > LIMIT) { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end('{"error":"That request is too large."}'); req.destroy(); return; } if (ledger) parts.push(c); else raw += c; }
+    if (ledger) {
+      let buf = Buffer.concat(parts);
+      if (/\bgzip\b/.test(String(req.headers['content-encoding'] || ''))) { try { buf = require('zlib').gunzipSync(buf, { maxOutputLength: 80_000_000 }); } catch { fail(400, 'That request could not be unpacked.'); } }
+      raw = buf.toString('utf8');
+    }
     let body = {}; try { body = raw ? JSON.parse(raw) : {}; } catch { fail(400, 'That request is not valid JSON.'); }
     if (!body || typeof body !== 'object' || Array.isArray(body)) fail(400, 'That request is not valid JSON.');
     if (typeof body.table === 'string') what = ` ${body.table.slice(0, 30)}.${String(body.action || '').slice(0, 12)}`;
