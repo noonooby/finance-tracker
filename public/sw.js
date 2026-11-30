@@ -2,7 +2,7 @@
 // - Pages: the network first; without a connection, the last copy of the app.
 // - App files (/static/, named by their content): kept once, used from then on.
 // - /api/ and /auth/ are never cached here; the app keeps its own last figures on the device.
-const CACHE = 'finance-app-v1';
+const CACHE = 'finance-app-v2';
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.json', '/icon-192.png'])).catch(() => {}));
@@ -39,8 +39,8 @@ self.addEventListener('fetch', (e) => {
 
 self.addEventListener('push', (e) => {
   let m = {};
-  try { m = e.data ? e.data.json() : {}; } catch { m = { title: 'Finance', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(m.title || 'Finance', {
+  try { m = e.data ? e.data.json() : {}; } catch { m = { title: 'Expense', body: e.data ? e.data.text() : '' }; }
+  e.waitUntil(self.registration.showNotification(m.title || 'Expense', {
     body: m.body || '', tag: m.tag || undefined, icon: '/icon-192.png', badge: '/icon-192.png', data: { url: m.url || '/' },
   }));
 });

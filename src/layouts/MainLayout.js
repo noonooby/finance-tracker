@@ -53,7 +53,7 @@ export function MainLayout() {
             <span aria-hidden="true" className="grid place-items-center w-7 h-7 rounded-xl bg-accent text-accent-contrast transition-colors">
               <svg viewBox="0 0 512 512" width="18" height="18"><path d="M128 340l84-84 64 56 112-128" fill="none" stroke="currentColor" strokeWidth="44" strokeLinecap="round" strokeLinejoin="round"/><circle cx="388" cy="184" r="30" fill="currentColor"/></svg>
             </span>
-            <span className="text-lg font-semibold tracking-tight">Finance</span>
+            <span className="text-lg font-semibold tracking-tight">Expense</span>
           </button>
           <div className="flex items-center gap-1">
                         <button type="button" onClick={() => navigate('/help')} className={iconBtn} aria-label="Help">

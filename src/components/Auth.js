@@ -23,7 +23,7 @@ export default function Auth() {
       <div className="page-enter max-w-sm w-full"><div className="space-y-6 p-8 bg-surface border border-line rounded-2xl">
         <div className="flex flex-col items-center">
           <img src="/icon.svg" alt="" width="48" height="48" className="rounded-2xl mb-4" />
-          <h1 className="text-2xl font-bold tracking-tight text-center">Finance Tracker</h1>
+          <h1 className="text-2xl font-bold tracking-tight text-center">Expense</h1>
           <p className={`mt-2 text-center ${muted}`}>Sign in with your Google account to see your money.</p>
         </div>
 
