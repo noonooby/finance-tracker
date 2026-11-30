@@ -27,7 +27,9 @@ function differing(d, live, R = rulesNow()) {
     const labels = l.side_labels || {};
     if (known.some((x) => by.get(x).note && !S(l.notes || '').includes(by.get(x).note))) all();
     const said = first ? [first.counterparty, first.note].filter(Boolean).join(' · ') || null : null;
-    if (!first || (first.category || null) !== (l.ledger_category || null) || first.date !== l.date || (ids.length > 1 && groups.size > 1)
+    // A row whose amount changed (a tip or a conversion the statement shows) brings its line along too.
+    const moved = first && ids.length === 1 && Math.abs(Math.round(Number(first.amount) * 100)) !== Math.abs(Math.round(Number(l.amount) * 100));
+    if (!first || moved || (first.category || null) !== (l.ledger_category || null) || first.date !== l.date || (ids.length > 1 && groups.size > 1)
       || Object.keys(labels).some((x) => by.has(x) && (labels[x] || null) !== (by.get(x).category || null))
       || (said !== (l.notes || null) && counted.includes(l.type))) all();
   }
@@ -61,7 +63,7 @@ function differing(d, live, R = rulesNow()) {
     for (const y of [...(lineIds.get(x) || []), ...(grp.get(by.get(x).transfer_id) || [])]) if (by.has(y) && !want.has(y)) { want.add(y); todo.push(y); }
   }
   const rules = { ...R, refunds: [...new Set([...(R.refunds || []), 'Housing: Rent'])].sort() };
-  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [] };
+  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], ...(d.later_lines ? { later_lines: d.later_lines } : {}) };
 }
 
 module.exports = { differing };

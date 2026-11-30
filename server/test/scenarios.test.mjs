@@ -2339,6 +2339,28 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   assert.equal(withNew[0].amount, 12.34);
   const twice = await (await push(grown)).json();
   assert.ok(twice.check.ok && (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines.filter((l) => l.external_ids.includes('new-1')).length === 1);
+  // A purchase read from email, dated after the balances were read, comes in; when the statement brings it at another amount
+  // (a tip) the same line takes the bank's amount and words; and a purchase the statement never showed is taken out again.
+  const exp = async () => (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines;
+  const mail = { ...sent.lines[0], id: 'mail-1', date: '2026-11-29', description: 'Tim Hortons', amount: -24.72, transfer_id: null, note: 'From an email receipt; the statement will confirm it' };
+  const hold = { ...sent.lines[0], id: 'mail-2', date: '2026-11-29', description: 'AMZN Mktp CA', amount: -18.07, transfer_id: null, note: 'From an email card alert; the statement will confirm it' };
+  const withMail = await (await push({ ...grown, later_lines: 'history', lines: [...grown.lines, mail, hold] })).json();
+  assert.ok(withMail.check.ok, JSON.stringify(withMail).slice(0, 600));
+  assert.equal((await exp()).filter((l) => l.external_ids.includes('mail-1')).length, 1);
+  const strict = await (await push({ ...grown, lines: [...grown.lines, mail, hold, { ...mail, id: 'mail-3', amount: -3.33 }] })).json();
+  assert.ok(strict.refused.some((r) => r.external_id === 'mail-3'));
+  const posted = await (await push({ ...grown, later_lines: 'history', lines: [...grown.lines, { ...mail, description: 'TIM HORTONS #1234', amount: -28.5, note: undefined }, hold] })).json();
+  assert.ok(posted.check.ok, JSON.stringify(posted).slice(0, 600));
+  const tip = (await exp()).filter((l) => l.external_ids.includes('mail-1'));
+  assert.equal(tip.length, 1);
+  assert.equal(tip[0].amount, 28.5);
+  assert.equal(tip[0].description, 'TIM HORTONS #1234');
+  const gone = await (await push({ ...grown, later_lines: 'history', lines: [...grown.lines, { ...mail, description: 'TIM HORTONS #1234', amount: -28.5, note: undefined }], withdrawn: ['mail-2', sent.lines[1].id] })).json();
+  assert.ok(gone.check.ok, JSON.stringify(gone).slice(0, 600));
+  assert.equal(gone.withdrawn, 1);
+  assert.equal((await exp()).filter((l) => l.external_ids.includes('mail-2')).length, 0);
+  // a row still in the file is never taken out, whatever the list says
+  assert.ok((await exp()).some((l) => l.external_ids.includes(String(sent.lines[1].id))));
   // A file whose rows all carry new numbers changes nothing.
   const many = { ...sent, lines: Array.from({ length: 1600 }, (_, i) => ({ ...sent.lines[0], id: `n${i}` })) };
   const no = await push(many);

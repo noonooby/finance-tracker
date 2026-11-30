@@ -979,11 +979,23 @@ function ledgerPush(req, b) {
   // What would be left out is found before anything is written.
   const refused = require('./history').plan(file, uid).problems.map((p) => ({ external_id: (String(p).match(/^Line (\S+) left out/) || [])[1] || null, reason: String(p).slice(0, 200) }));
   keepCopy();
+  // Purchases first read from email that the ledger has taken back (the statement never showed them) leave the app too: only lines
+  // brought in from the ledger and not changed here, standing for nothing but such rows, and never a row the file still has.
+  const keep = new Set(b.lines.map((l) => String(l.id)));
+  const gone = new Set((Array.isArray(b.withdrawn) ? b.withdrawn : []).slice(0, 500).map(String).filter((x) => !keep.has(x)));
+  let withdrawn = 0;
+  if (gone.size) tx(() => {
+    for (const t of selectRows(uid, { table: 'transactions' })) {
+      if (t.source !== 'import' || t.updated_at || t.status !== 'active') continue;
+      const ids = (Array.isArray(t.external_ids) && t.external_ids.length ? t.external_ids : [t.external_id]).map(String);
+      if (ids.length && ids.every((x) => gone.has(x))) { db.prepare('DELETE FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').run('transactions', String(t.id), uid); withdrawn++; }
+    }
+  });
   const out = importHistory(uid, file, { replace: true, addNew: true });
   tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
-  return { batch, differed, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
+  return { batch, differed, withdrawn, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
     check: { ok: check.ok, differences: check.differences, ledger_rows: check.ledger_rows, lines: check.lines, added_since: check.added_since, changed_since: check.changed_since } };
 }
 

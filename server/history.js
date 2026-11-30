@@ -1,6 +1,7 @@
 // History from a reconciled ledger: accounts with the balance each one has on a stated day, and every line before it.
 // plan() only works things out (no database), so the rules can be tested on their own:
-//  - every line is dated on or before its account's balance day, so it is kept as history and moves no balance;
+//  - every line is dated on or before its account's balance day (or the file says later lines are history too), so it is kept
+//    as history and moves no balance;
 //  - two lines that are the two sides of one movement between your own accounts become one line (a transfer, or a
 //    card or loan payment when the money lands on a card or loan), never income or spending;
 //  - a line marked as a transfer with no other side in the file is a transfer to or from an account not in the app;
@@ -86,7 +87,9 @@ function plan(file, uid, known) {
     if (l.id == null || seen.has(String(l.id))) { problems.push(`Line left out (no id, or the id is used twice): ${l.id}`); continue; }
     if (!isDay(l.date)) { problems.push(`Line ${l.id} left out: ${l.date} is not a day`); continue; }
     if (!Number.isFinite(c) || !c) { problems.push(`Line ${l.id} left out: it has no amount`); continue; }
-    if (l.date > a.day) { problems.push(`Line ${l.id} left out: it is dated after the balance day of ${a.name}`); continue; }
+    // A file can say that lines after an account's balance day are history too (purchases the statement has not reached yet,
+    // read from email): they come in and move no balance, which stays the one the bank last confirmed.
+    if (l.date > a.day && file.later_lines !== 'history') { problems.push(`Line ${l.id} left out: it is dated after the balance day of ${a.name}`); continue; }
     seen.add(String(l.id));
     lines.push({ ...l, id: String(l.id), a, c, category: String(l.category || '').trim() });
   }
