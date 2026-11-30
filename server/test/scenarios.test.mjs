@@ -1431,6 +1431,11 @@ test('charges to check: far above the usual, or the same charge twice in a day',
   const c = P.chargesToCheck(tx, today);
   assert.deepEqual(c.map((x) => [x.kind, x.title, x.amount, x.usual || x.count]), [['double', 'Parking Lot', 15, 2], ['unusual', 'Hydro One', 190, 82]]);
   assert.deepEqual(P.chargesToCheck(tx, today, [c[0].id]).map((x) => x.kind), ['unusual']);
+  // "Seen" still holds when the lines come back with new ids (the bank statement replacing an email line).
+  const renumbered = tx.map((t) => ({ ...t, id: t.id + 100 }));
+  assert.deepEqual(P.chargesToCheck(renumbered, today, c.map((x) => x.id)), []);
+  // A Seen saved before ids named the merchant still counts.
+  assert.deepEqual(P.chargesToCheck(tx, today, ['double:10+11', 'unusual:4']), []);
 });
 
 test('changing a purchase: the old line is taken back and the new one recorded in one step', async () => {

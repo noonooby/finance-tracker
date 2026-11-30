@@ -43,14 +43,24 @@ export default function Dashboard() {
     return freeAtMonthEnd({ atEnd: m.atEnd, budgets, unpaidBills, goalNeed });
   }, [d.bills, d.transactions, d.bankAccounts, d.investments, goals, budgets, m.atEnd, today]);
   // Things worth a second look: a charge much larger than usual, the same charge twice in a day, a bill whose price moved,
-  // a goal whose date has passed. "Seen" is remembered on this device.
+  // a goal whose date has passed. "Seen" is kept with your account (settings row seen_notices), so it holds on every device.
   const [seen, setSeen] = useState(() => { try { return JSON.parse(localStorage.getItem('finance_seen_notices') || '[]'); } catch { return []; } });
-  const markSeen = (id) => { const next = [...seen, id].slice(-200); setSeen(next); try { localStorage.setItem('finance_seen_notices', JSON.stringify(next)); } catch { /* kept for this visit only */ } };
+  useEffect(() => {
+    server.from('settings').select('*').eq('key', 'seen_notices').maybeSingle().then(({ data: row }) => {
+      const kept = row && Array.isArray(row.value) ? row.value : [];
+      setSeen((here) => { const all = [...new Set([...kept, ...here])].slice(-500); if (all.length > kept.length) server.from('settings').upsert({ key: 'seen_notices', value: all }, { onConflict: 'key' }).catch(() => {}); return all; });
+    }).catch(() => {});
+  }, []);
+  const markSeen = (id) => {
+    const next = [...new Set([...seen, id])].slice(-500); setSeen(next);
+    try { localStorage.setItem('finance_seen_notices', JSON.stringify(next)); } catch { /* the account copy below still keeps it */ }
+    server.from('settings').upsert({ key: 'seen_notices', value: next }, { onConflict: 'key' }).catch(() => {});
+  };
   const notices = useMemo(() => {
     const out = chargesToCheck(d.transactions, today, seen).map((c) => ({ id: c.id, to: '/transactions', title: c.title, canSee: true,
       text: c.kind === 'unusual' ? `${formatCurrency(c.amount)} on ${short(c.date)}. You usually pay about ${formatCurrency(c.usual)}.`
         : `${formatCurrency(c.amount)} charged ${c.count} times on ${short(c.date)}. Check it is not doubled.` }));
-    for (const c of priceChanges(d.bills, d.transactions)) out.push({ id: `price:${c.bill.id}`, to: '/bills', title: c.bill.name, text: `Charged ${formatCurrency(c.now)}; the usual amount is ${formatCurrency(c.was)}.` });
+    for (const c of priceChanges(d.bills, d.transactions)) { const id = `price:${c.bill.id}:${c.now}`; if (!seen.includes(id)) out.push({ id, to: '/bills', canSee: true, title: c.bill.name, text: `Charged ${formatCurrency(c.now)}; the usual amount is ${formatCurrency(c.was)}.` }); }
     for (const g of goalsProgress(goals, { bankAccounts: d.bankAccounts, investments: d.investments }, today)) {
       if (g.late && !g.done) out.push({ id: `goal:${g.id}`, to: '/goals', title: g.name, text: `The date has passed with ${formatCurrency(g.left)} still to go.` });
     }

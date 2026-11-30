@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.." || exit 1
 npm run -s test:scenarios > /tmp/finance-tests.txt 2>&1; grep -q "^# fail 0" /tmp/finance-tests.txt || { echo "TESTS FAILED, not released"; grep -m5 "^not ok" /tmp/finance-tests.txt; exit 1; }
 git add -A . && git commit -qm "$1
 
-Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push -q origin HEAD:fix/money-logic HEAD:main || exit 1
 H=ubuntu@40.233.96.77; K=~/.ssh/oracle_vm
 git archive HEAD | gzip > /tmp/finance.tgz && scp -q -i $K /tmp/finance.tgz $H:stack/finance.tgz || exit 1

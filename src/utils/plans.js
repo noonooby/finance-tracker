@@ -94,7 +94,8 @@ export function freeAtMonthEnd({ atEnd, budgets = [], unpaidBills = [], goalNeed
 // Charges in the last 14 days worth a second look. -> [{ id, kind, title, text, date, amount }]
 //  - unusual: at least twice what you usually pay that merchant (three or more earlier purchases), and at least $20 more
 //  - double: the same merchant, amount and account twice on one day
-// seen: ids already answered ("Seen"), left out.
+// seen: ids already answered ("Seen"), left out. An id names the merchant, day and amount, not the line, so it
+// still holds when the bank statement later takes the place of a line read from email.
 export function chargesToCheck(transactions, today = new Date(), seen = []) {
   const done = new Set(seen || []);
   const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
@@ -112,7 +113,7 @@ export function chargesToCheck(transactions, today = new Date(), seen = []) {
       const usual = before.length >= 3 ? median(before) : null;
       const amount = round2(t.amount);
       if (usual && amount >= usual * 2 && amount - usual >= 20) {
-        out.push({ id: `unusual:${t.id}`, kind: 'unusual', title: t.description, date: String(t.date).slice(0, 10), amount, usual: round2(usual) });
+        out.push({ id: `unusual:${mkey(t.description)}|${String(t.date).slice(0, 10)}|${amount}`, old: `unusual:${t.id}`, kind: 'unusual', title: t.description, date: String(t.date).slice(0, 10), amount, usual: round2(usual) });
       }
     });
     const pairs = new Map();
@@ -124,10 +125,10 @@ export function chargesToCheck(transactions, today = new Date(), seen = []) {
     }
     for (const same of pairs.values()) {
       if (same.length < 2) continue;
-      out.push({ id: `double:${same.map((t) => t.id).sort().join('+')}`, kind: 'double', title: same[0].description, date: String(same[0].date).slice(0, 10), amount: round2(same[0].amount), count: same.length });
+      out.push({ id: `double:${mkey(same[0].description)}|${String(same[0].date).slice(0, 10)}|${round2(same[0].amount)}|${same.length}`, old: `double:${same.map((t) => t.id).sort().join('+')}`, kind: 'double', title: same[0].description, date: String(same[0].date).slice(0, 10), amount: round2(same[0].amount), count: same.length });
     }
   }
-  return out.filter((x) => !done.has(x.id)).sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
+  return out.filter((x) => !done.has(x.id) && !done.has(x.old)).map(({ old, ...x }) => x).sort((a, b) => b.date.localeCompare(a.date) || a.title.localeCompare(b.title));
 }
 
 // ---------- Card rewards, and payments made through a service that charges a fee ----------
