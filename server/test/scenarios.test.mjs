@@ -2330,6 +2330,15 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   // Sent again, unpacked: nothing more to correct.
   const again2 = await (await push(sent, 'k'.repeat(40), false)).json();
   assert.ok(again2.differed <= first.differed - 1 && again2.check.ok, JSON.stringify(again2).slice(0, 300));
+  // A row new to the ledger, on no line here yet, is brought in by the push, once.
+  const grown = { ...sent, lines: [...sent.lines, { ...sent.lines[0], id: 'new-1', date: '2026-11-20', description: 'NEW ROW', amount: -12.34, category: sent.lines[0].category, transfer_id: null }] };
+  const added = await (await push(grown)).json();
+  assert.ok(added.applied >= 1 && added.check.ok, JSON.stringify(added).slice(0, 400));
+  const withNew = (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines.filter((l) => l.external_ids.includes('new-1'));
+  assert.equal(withNew.length, 1);
+  assert.equal(withNew[0].amount, 12.34);
+  const twice = await (await push(grown)).json();
+  assert.ok(twice.check.ok && (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines.filter((l) => l.external_ids.includes('new-1')).length === 1);
   // A file whose rows all carry new numbers changes nothing.
   const many = { ...sent, lines: Array.from({ length: 1600 }, (_, i) => ({ ...sent.lines[0], id: `n${i}` })) };
   const no = await push(many);

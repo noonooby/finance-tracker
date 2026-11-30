@@ -890,7 +890,11 @@ function importHistory(uid, file, opts = {}) {
         // found on the line it belongs to.
         const home = sides().get(String(r.external_id));
         const was = home && selectRows(uid, { table: 'transactions', filters: [['id', 'eq', home]], limit: 1 })[0];
-        if (was && was.source === 'import' && !was.updated_at && was.status === 'active') { relabel(was, r); out.replaced++; } else if (was) out.kept_yours++; else out.skipped++;
+        if (was && was.source === 'import' && !was.updated_at && was.status === 'active') { relabel(was, r); out.replaced++; } else if (was) out.kept_yours++;
+        // A row the ledger sends that is on no line here at all, not even one changed or undone, is new: the push from the
+        // ledger brings it in. A correction from a file never does.
+        else if (opts.addNew && !(Array.isArray(r.external_ids) ? r.external_ids : [r.external_id]).some((x) => held().has(String(x)) || sides().has(String(x)))) { put.run('transactions', r.id, uid, JSON.stringify({ ...r, user_id: uid })); out.lines++; }
+        else out.skipped++;
         continue;
       } else {
         // A row that is already here as part of another line (paired since) is not brought in a second time.
@@ -975,7 +979,7 @@ function ledgerPush(req, b) {
   // What would be left out is found before anything is written.
   const refused = require('./history').plan(file, uid).problems.map((p) => ({ external_id: (String(p).match(/^Line (\S+) left out/) || [])[1] || null, reason: String(p).slice(0, 200) }));
   keepCopy();
-  const out = importHistory(uid, file, { replace: true });
+  const out = importHistory(uid, file, { replace: true, addNew: true });
   tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
