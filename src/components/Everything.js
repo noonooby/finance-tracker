@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Landmark } from 'lucide-react';
 import { useFinanceData } from '../hooks/useFinanceData';
 import { api, server } from '../utils/server';
@@ -100,12 +101,14 @@ export default function Everything() {
   }, [d.bankAccounts, d.creditCards, d.loans, d.investments, d.assets]);
   // A closed account keeps its history and leaves every list, total and choice. Only one with nothing in it can be closed.
   const setClosed = async (table, r, archived) => {
-    const { error } = await server.from(table).update({ archived, ...(archived ? { info_off: true } : {}) }).eq('id', r.id);
+    const { error } = await server.from(table).update({ archived, ...(archived ? { info_off: true, closed_on: new Date().toLocaleDateString('en-CA') } : {}) }).eq('id', r.id);
     if (error) return showToast.error(error.message);
     await d.loadAllData();
     showToast.success(archived ? `${r.name} is closed. Its history is kept.` : `${r.name} is open again.`);
   };
   const closed = d.closedAccounts || [];
+  // The day it closed: set when you close it here, or the last day the ledger shows for it.
+  const closedOn = (r) => { const v = r.closed_on || (r.closed_by_file || r.source === 'import' ? r.balance_as_of : null); return v ? new Date(`${String(v).slice(0, 10)}T12:00:00`).toLocaleDateString('en-CA', { year: 'numeric', month: 'short', day: 'numeric' }) : null; };
   const waiting = prefs.details !== false && groups.some((g) => g.items.some((x) => !x.r.info && !x.r.info_off && !['Cash', 'Gift card'].includes(x.kind) && x.where !== 'Property'));
 
   const fetchNow = async () => {
@@ -161,9 +164,15 @@ export default function Everything() {
         <Section title="Closed accounts" action={<span className="text-xs text-muted">{closed.length}</span>}>
           <Card padded={false} className="divide-y divide-line">
             {closed.map(({ table, r }) => (
-              <div key={`${table}-${r.id}`} className="px-4 py-3 flex items-center justify-between gap-3">
-                <span className="min-w-0"><span className="block font-medium truncate">{r.name}</span><span className="block text-xs text-muted">{r.institution ? `${r.institution} · ` : ''}History kept</span></span>
-                <button type="button" className="shrink-0 text-xs font-medium text-accent" onClick={() => setClosed(table, r, false)}>Reopen</button>
+              <div key={`${table}-${r.id}`} className="px-4 py-3 space-y-1">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="min-w-0"><span className="block font-medium truncate">{r.name}</span>
+                    <span className="block text-xs text-muted">{[r.institution, closedOn(r) && `Closed ${closedOn(r)}`, 'History kept'].filter(Boolean).join(' · ')}</span></span>
+                  <button type="button" className="shrink-0 text-xs font-medium text-accent" onClick={() => setClosed(table, r, false)}>Reopen</button>
+                </div>
+                {/* Where the money went (or what paid it off), from the ledger or as you wrote it. */}
+                {r.notes && <p className="text-xs text-muted">{r.notes}</p>}
+                <Link to={`/transactions?account=${table}:${r.id}`} className="inline-block text-xs font-medium text-accent">See its lines</Link>
               </div>
             ))}
           </Card>

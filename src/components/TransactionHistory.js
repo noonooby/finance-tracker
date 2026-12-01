@@ -60,6 +60,8 @@ export default function TransactionHistory({
     loan: 'all',
     bankAccount: 'all',
     incomeSource: 'all',
+    // One account's lines, whatever kind it is ("table:id"); set from a link such as a closed account's "See its lines".
+    account: new URLSearchParams(window.location.search).get('account') || '',
   });
 
   // Saved filters state
@@ -148,6 +150,7 @@ export default function TransactionHistory({
     if (filters.creditCard !== 'all') filtered = filtered.filter(t => touchesAccount(t, 'credit_cards', filters.creditCard));
     if (filters.loan !== 'all') filtered = filtered.filter(t => touchesAccount(t, 'loans', filters.loan));
     if (filters.bankAccount !== 'all') filtered = filtered.filter(t => touchesAccount(t, 'bank_accounts', filters.bankAccount));
+    if (filters.account) { const [tbl, aid] = filters.account.split(':'); filtered = filtered.filter(t => touchesAccount(t, tbl, aid)); }
 
     if (filters.incomeSource !== 'all') {
       filtered = filtered.filter(t => {
@@ -218,7 +221,8 @@ export default function TransactionHistory({
   }, []);
 
   // The list follows the app's data: a line added from anywhere shows here without leaving the page.
-  const { transactions: live } = useFinanceData();
+  const financeData = useFinanceData();
+  const live = financeData.transactions;
   useEffect(() => {
     loadTransactions();
   }, [loadTransactions, live]);
@@ -405,6 +409,13 @@ export default function TransactionHistory({
 
   // === RENDER ===
   const totals = getTotalsByType();
+  // The name of the account in an "account" filter, closed accounts included.
+  const accountName = (ref) => {
+    const [tbl, aid] = String(ref).split(':');
+    const hit = (financeData.closedAccounts || []).find((x) => x.table === tbl && String(x.r.id) === aid)
+      || { r: ({ bank_accounts: financeData.bankAccounts, credit_cards: financeData.creditCards, loans: financeData.loans, investments: financeData.investments }[tbl] || []).find((x) => String(x.id) === aid) };
+    return (hit && hit.r && hit.r.name) || 'one account';
+  };
 
   if (loading) {
     return (
@@ -506,6 +517,13 @@ export default function TransactionHistory({
           setSaveError('');
         }}
       />
+
+      {filters.account && (
+        <Card className="flex items-center justify-between gap-3 text-sm">
+          <span className="min-w-0 truncate">Lines of {accountName(filters.account)}</span>
+          <button type="button" className="shrink-0 text-xs font-medium text-accent" onClick={() => { setFilters((f) => ({ ...f, account: '' })); window.history.replaceState(null, '', window.location.pathname); }}>Show all</button>
+        </Card>
+      )}
 
       {/* Summary Cards */}
       <TransactionSummaryCards

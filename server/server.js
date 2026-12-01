@@ -781,11 +781,16 @@ function importHistory(uid, file, opts = {}) {
         Object.assign(add, { archived: true, info_off: true, closed_by_file: true, balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.snapshot_date });
         if (a.values.notes) add.notes = a.values.notes;
       }
+      // What the file notes about one of its accounts (for a closed one: when it closed and where the money went) follows the file,
+      // unless the note was changed here. A closed account takes the file's last day as its closing day.
+      if (was.source === 'import' && a.values.notes && a.values.notes !== was.notes && (was.file_notes == null || was.notes === was.file_notes)) {
+        add.notes = a.values.notes; add.file_notes = a.values.notes;
+      } else if (was.source === 'import' && a.values.notes && was.file_notes == null && was.notes === a.values.notes) add.file_notes = a.values.notes;
+      if (was.source === 'import' && was.archived && a.values.archived && a.values.balance_as_of && was.balance_as_of !== a.values.balance_as_of) add.balance_as_of = a.values.balance_as_of;
       // A statement the file has read (its amount, due day and minimum) replaces an older or unread one on the card.
       if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null)) {
         for (const k of ['due_date', 'statement_due', 'statement_balance', 'minimum_payment', 'autopay']) if (a.values[k] != null && a.values[k] !== was[k]) add[k] = a.values[k];
       }
-      if (a.values.notes && a.values.notes !== was.notes && was.source === 'import') add.notes = a.values.notes;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }

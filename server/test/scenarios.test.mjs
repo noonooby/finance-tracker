@@ -2708,3 +2708,19 @@ test('a plan the ledger later marks closed (moved to another firm) is put away a
   S.importHistory(uid, { accounts: [chq, plan(true)], lines: [line] }, { replace: true, addNew: true });
   assert.equal(get().archived, false);
 });
+
+test('what the ledger notes about an account follows the file (a closed one: when and where the money went), unless you changed the note', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('account-notes@test.local');
+  const line = { id: '1', date: '2026-01-10', account: 'old', description: 'TRANSFER OUT', amount: -50, currency: 'CAD', category: 'Groceries', transfer_id: null };
+  const acct = (note, extra = {}) => ({ key: 'old', institution: 'Neo', name: 'Old savings', kind: 'savings', currency: 'CAD', balance: 0, balance_date: '2026-11-27', closed: true, note, ...extra });
+  S.importHistory(uid, { accounts: [acct('First note.')], lines: [line] });
+  const get = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'old');
+  assert.equal(get().notes, 'First note.');
+  S.importHistory(uid, { accounts: [acct('Closed after 2026-01-10. Last money out: $50.00 to Chequing on 2026-01-10. History kept.', { balance_date: '2026-01-10' })], lines: [line] }, { replace: true, addNew: true });
+  assert.deepEqual([get().notes.slice(0, 25), get().balance_as_of], ['Closed after 2026-01-10. ', '2026-01-10']);
+  // A note written here stays.
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.notes', 'Mine.') WHERE tbl = 'bank_accounts' AND user_id = ?").run(uid);
+  S.importHistory(uid, { accounts: [acct('Another file note.', { balance_date: '2026-01-10' })], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().notes, 'Mine.');
+});
