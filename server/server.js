@@ -977,8 +977,23 @@ function keepCopy() {
   fs.mkdirSync(dir, { recursive: true });
   const name = path.join(dir, `finance.db.${new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`);
   if (!fs.existsSync(name)) db.exec(`VACUUM INTO '${name.replace(/'/g, "''")}'`);
+  // Kept by age, so frequent syncs never push out the older restore points: the last 10, the last of each of the last 14 days,
+  // and the last of each of the last 13 weeks (about 3 months).
   const all = fs.readdirSync(dir).filter((f) => f.startsWith('finance.db.')).sort();
-  for (const f of all.slice(0, Math.max(0, all.length - 10))) fs.rmSync(path.join(dir, f), { force: true });
+  for (const f of all.filter((f) => !keepCopies(all).has(f))) fs.rmSync(path.join(dir, f), { force: true });
+}
+function keepCopies(names, nowMs = Date.now()) {
+  const keep = new Set(names.slice(-10));
+  const stamp = (f) => { const d = f.slice('finance.db.'.length); return Date.UTC(+d.slice(0, 4), +d.slice(4, 6) - 1, +d.slice(6, 8), +d.slice(8, 10), +d.slice(10, 12)); };
+  const lastOf = new Map();
+  for (const f of names) {
+    const t = stamp(f); if (!Number.isFinite(t)) continue;
+    const age = (nowMs - t) / 864e5;
+    if (age <= 14) lastOf.set(`d${Math.floor(t / 864e5)}`, f);
+    if (age <= 91) lastOf.set(`w${Math.floor(t / (7 * 864e5))}`, f);
+  }
+  for (const f of lastOf.values()) keep.add(f);
+  return keep;
 }
 function ledgerPush(req, b) {
   const uid = exportUser(req);
@@ -1676,4 +1691,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, importHistory, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, keepCopies, importHistory, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };

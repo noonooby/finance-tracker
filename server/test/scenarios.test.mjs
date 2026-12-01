@@ -2724,3 +2724,18 @@ test('what the ledger notes about an account follows the file (a closed one: whe
   S.importHistory(uid, { accounts: [acct('Another file note.', { balance_date: '2026-01-10' })], lines: [line] }, { replace: true, addNew: true });
   assert.equal(get().notes, 'Mine.');
 });
+
+test('copies kept before a sync go by age: frequent syncs never push out yesterday or last week', () => {
+  const { keepCopies } = require(path.join(root, 'server', 'server.js'));
+  const now = Date.UTC(2026, 11, 1, 12, 0);
+  const at = (d, h, m = 0) => `finance.db.${new Date(Date.UTC(2026, 11, d, h, m)).toISOString().replace(/[^0-9]/g, '').slice(0, 14)}`;
+  const today = Array.from({ length: 40 }, (_, i) => at(1, 0, i * 15 % 60).replace(/(\d{8})(\d\d)/, (x, a) => a + String(Math.floor(i / 4)).padStart(2, '0')));
+  const older = [at(-1, 10), at(-1, 22), at(-10, 9), at(-30, 9), at(-100, 9)];   // Nov 29, Nov 20, Oct 31, Aug 22
+  const names = [...older, ...today].sort();
+  const kept = keepCopies(names, now);
+  assert.ok(today.slice(-10).every((f) => kept.has(f)), 'the last ten are kept');
+  assert.ok(kept.has(at(-1, 22)) && !kept.has(at(-1, 10)), 'the last copy of an earlier day is kept, not every copy');
+  assert.ok(kept.has(at(-30, 9)), 'a copy from a month ago is kept as its week\'s last');
+  assert.ok(!kept.has(at(-100, 9)), 'a copy older than three months goes');
+  assert.ok(kept.size < 25);
+});
