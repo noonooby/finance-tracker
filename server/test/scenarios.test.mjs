@@ -2688,3 +2688,23 @@ test('a bill that ends: its last instalment is the last day it falls due', () =>
   // With no end it keeps going.
   assert.equal(F.billDates([{ ...bill, end_date: null }], [], new Date(2026, 10, 28), '2027-03-31').length, 9);
 });
+
+test('a plan the ledger later marks closed (moved to another firm) is put away at $0, once, and reopening it stays yours', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('closed-plan@test.local');
+  const line = { id: '1', date: '2026-03-20', account: 'chq', description: 'PAYROLL', amount: 100, currency: 'CAD', category: 'Income: Payroll', transfer_id: null };
+  const chq = { key: 'chq', institution: 'Bank', name: 'Chequing', kind: 'chequing', currency: 'CAD', balance: 100, balance_date: '2026-11-27', closed: false };
+  const plan = (closed) => ({ key: 'grrsp-1', institution: 'Manulife', name: 'Group RRSP', kind: 'investment', currency: 'CAD',
+    balance: closed ? 0 : 4508.91, balance_date: closed ? '2026-05-25' : '2026-03-31', closed, note: closed ? 'Moved to the WS RRSP.' : 'Last statement.' });
+  S.importHistory(uid, { accounts: [chq, plan(false)], lines: [line] });
+  const get = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'investments' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'grrsp-1');
+  assert.equal(get().archived, false);
+  assert.equal(get().balance, 4508.91);
+  S.importHistory(uid, { accounts: [chq, plan(true)], lines: [line] }, { replace: true, addNew: true });
+  const shut = get();
+  assert.deepEqual([shut.archived, shut.balance, shut.balance_as_of, shut.notes], [true, 0, '2026-05-25', 'Moved to the WS RRSP.']);
+  // Opened again by hand: the next push leaves it open.
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.archived', json('false')) WHERE tbl = 'investments' AND user_id = ? AND id = ?").run(uid, String(shut.id));
+  S.importHistory(uid, { accounts: [chq, plan(true)], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().archived, false);
+});

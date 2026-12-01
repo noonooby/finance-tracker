@@ -775,6 +775,12 @@ function importHistory(uid, file, opts = {}) {
         if (!!a.values.paid_by_bills !== !!was.paid_by_bills) add.paid_by_bills = !!a.values.paid_by_bills;
       }
       if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
+      // An account from the file that the file now says is closed (its money moved elsewhere) is put away here too, at its last
+      // balance and date, so it stops counting and stops being asked about. Opening it again stays yours.
+      if (was.source === 'import' && a.values.archived && !was.archived && !was.closed_by_file) {
+        Object.assign(add, { archived: true, info_off: true, closed_by_file: true, balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.snapshot_date });
+        if (a.values.notes) add.notes = a.values.notes;
+      }
       // A statement the file has read (its amount, due day and minimum) replaces an older or unread one on the card.
       if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null)) {
         for (const k of ['due_date', 'statement_due', 'statement_balance', 'minimum_payment', 'autopay']) if (a.values[k] != null && a.values[k] !== was[k]) add[k] = a.values[k];
