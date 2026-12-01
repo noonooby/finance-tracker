@@ -344,6 +344,15 @@ function updateRows(uid, tbl, filters, values, orGroups) {
   // Purchases, payments, income and transfers change balances only through /api/money.
   for (const r of selectRows(uid, { table: tbl, filters, or: orGroups })) {
     const n = { ...r, ...v, id: r.id, user_id: uid, updated_at: now() };
+    // A line brought in from the ledger remembers which of its words the person changed here, so the ledger can take the
+    // same change (GET /api/export carries it as user_set): the category, the description and the note.
+    if (tbl === 'transactions' && r.source === 'import') {
+      const said = {};
+      if ('category_id' in v && String(v.category_id ?? '') !== String(r.category_id ?? '')) said.category = n.category_name || null;
+      if ('description' in v && String(v.description ?? '') !== String(r.description ?? '')) said.description = n.description || '';
+      if ('notes' in v && String(v.notes ?? '') !== String(r.notes ?? '')) said.notes = n.notes || null;
+      if (Object.keys(said).length) n.user_set = { ...(r.user_set || {}), ...said, at: now() };
+    }
     if (r._legs) n._legs = r._legs;
     if (r._undo) n._undo = r._undo;
     if (tbl === 'transactions' && ('splits' in v || 'amount' in v)) checkSplits(n);
@@ -961,7 +970,8 @@ function exportData(uid, since) {
     }).filter((m) => m && m.amount);
     lines.push({ id: t.id, external_id: t.external_id || null, external_ids: Array.isArray(t.external_ids) ? t.external_ids : t.external_id ? [t.external_id] : [], side_labels: t.side_labels || null, notes: t.notes || null, type: t.type, date: String(t.date || '').slice(0, 10), amount: Number(t.amount) || 0, currency: t.currency || 'CAD', description: t.description || '',
       category: t.category_name || null, ledger_category: t.ledger_category || null, moves, pending: t.pending === true, undone: t.status === 'undone' || t.status === 'deleted',
-      source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null });
+      source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null,
+      user_set: t.user_set || null, edited_from: t.edited_from || null });
   }
   return { as_of: now(), since: from || null, accounts, lines };
 }

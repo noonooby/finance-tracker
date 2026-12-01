@@ -2739,3 +2739,32 @@ test('copies kept before a sync go by age: frequent syncs never push out yesterd
   assert.ok(!kept.has(at(-100, 9)), 'a copy older than three months goes');
   assert.ok(kept.size < 25);
 });
+
+test('a change made here to a line from the ledger goes back to the ledger: category, description and note, nothing else', async () => {
+  const { runQuery, userFor, importHistory } = require(path.join(root, 'server', 'server.js'));
+  const uid = userFor('edits@test.local', 'Edits');
+  const dir = path.dirname(process.env.DB_PATH);
+  fs.writeFileSync(path.join(dir, 'export.key'), 'k'.repeat(40)); fs.writeFileSync(path.join(dir, 'export.user'), 'edits@test.local');
+  importHistory(uid, { accounts: [{ key: 'visa-7', institution: 'Scotiabank', name: 'Edits Visa 7777', kind: 'credit_card', currency: 'CAD', balance: 30, balance_date: '2026-11-27', closed: false, last4: '7777' }],
+    lines: [{ id: '1', date: '2026-11-20', account: 'visa-7', description: 'TIM HORTONS #1', amount: -4.5, currency: 'CAD', category: 'Restaurants & delivery', transfer_id: null },
+      { id: '2', date: '2026-11-21', account: 'visa-7', description: 'LOBLAWS', amount: -25.5, currency: 'CAD', category: 'Groceries', transfer_id: null }] });
+  const get = async () => (await (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': 'k'.repeat(40) } })).json()).lines;
+  const before = await get();
+  const line = before.find((l) => l.source === 'import' && l.type === 'expense');
+  assert.ok(line, 'an imported purchase to change');
+  assert.equal(line.user_set, null, 'nothing changed yet');
+  const cats = runQuery(uid, { table: 'categories', action: 'select' }).data.filter((c) => !c.is_income);
+  const t = runQuery(uid, { table: 'transactions', action: 'select', filters: [['id', 'eq', line.id]] }).data[0];
+  const other = cats.find((c) => String(c.id) !== String(t.category_id));
+  // the same description sent again is not a change; a new category and a note are
+  runQuery(uid, { table: 'transactions', action: 'update', filters: [['id', 'eq', line.id]], values: { description: t.description, category_id: other.id, category_name: other.name, notes: 'shared with Monika' } });
+  const after = (await get()).find((l) => l.id === line.id);
+  assert.equal(after.user_set.category, other.name);
+  assert.equal(after.user_set.notes, 'shared with Monika');
+  assert.ok(!('description' in after.user_set), 'an unchanged description is not reported');
+  assert.ok(after.user_set.at);
+  // a later rename keeps the earlier changes
+  runQuery(uid, { table: 'transactions', action: 'update', filters: [['id', 'eq', line.id]], values: { description: 'Lunch with Monika' } });
+  const last = (await get()).find((l) => l.id === line.id);
+  assert.deepEqual([last.user_set.category, last.user_set.description, last.user_set.notes], [other.name, 'Lunch with Monika', 'shared with Monika']);
+});
