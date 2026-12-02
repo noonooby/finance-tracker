@@ -255,6 +255,13 @@ export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bill
         note: late(d) ? 'past due' : stated != null && mode === 'statement' ? `statement balance · minimum ${round2(Math.min(min, stated))}` : onStatement && mode === 'statement' ? 'statement not out yet · this is the whole balance'
           : !c.connected_payment_source ? `minimum ${round2(min)}` : mode === 'minimum' ? 'autopay pays the minimum; interest applies on the rest' : null });
     }
+    // The next statement, before it is out: the ledger's estimate, said to be one (no reminder is sent for it).
+    const e = c.next_estimate;
+    if (e && e.due && inWindow(e.due) && Number(e.amount) > 0 && (!d || e.due > d)) {
+      const out_ = e.statement_date ? new Date(`${e.statement_date}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : null;
+      out.push({ date: e.due, name: c.name, amount: round2(Number(e.amount)), kind: 'card', cash: true, auto: !!c.connected_payment_source, estimated: true, why: e.why || null,
+        from: c.connected_payment_source ? nameOf(c.connected_payment_source, c.connected_payment_source_id) : null, note: out_ ? `statement out about ${out_}` : 'statement not out yet' });
+    }
     if (c.promo_end && inWindow(c.promo_end) && c.promo_rate != null && c.promo_rate !== '') {
       out.push({ date: c.promo_end, name: c.name, amount: null, kind: 'promo_end', auto: false, note: `promo rate of ${c.promo_rate}% ends; then ${Number(c.interest_rate) || 0}%` });
     }
@@ -289,7 +296,9 @@ export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bill
       continue;
     }
     const paid = seenHere;
+    const lq = (Array.isArray(b.ledger_dues) ? b.ledger_dues : []).find((x) => x && x.date === date);
     out.push({ date, name: b.name, amount: round2(Number(b.amount) || 0), kind: 'bill', cash: !paid && !onCard && !onLoan, auto: !!paid || onCard || onLoan, paid: !!paid, from: b.payment_method_name || null,
+      ...(lq && lq.amount_basis === 'estimated' && !paid ? { estimated: true, why: lq.amount_why || null } : {}),
       note: paid ? 'recorded' : onCard ? `charged to the card, repeats ${b.frequency}` : onLoan ? `added to what is owed, repeats ${b.frequency}` : `repeats ${b.frequency}` });
   }
   return out.sort((a, b) => String(a.date).localeCompare(String(b.date)));

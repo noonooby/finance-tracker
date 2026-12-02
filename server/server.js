@@ -809,6 +809,7 @@ function importHistory(uid, file, opts = {}) {
       if (a.table === 'credit_cards' && a.values.statement_status && String(a.values.statement_due || '') === String(add.statement_due || was.statement_due || '')) {
         for (const k of PAID_KEYS) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
+      if (a.table === 'credit_cards' && 'next_estimate' in a.values && JSON.stringify(a.values.next_estimate) !== JSON.stringify(was.next_estimate ?? null)) add.next_estimate = a.values.next_estimate;
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }

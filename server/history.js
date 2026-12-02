@@ -214,7 +214,12 @@ function plan(file, uid, known) {
   const dueList = (s) => (Array.isArray(s.dues) ? s.dues : []).filter((d) => d && isDay(d.date) && STATUS.includes(d.status))
     .filter((d, i, all) => d.date < s.next || all.filter((e) => e.date >= s.next).indexOf(d) < 3).slice(-30)
     .map((d) => ({ date: d.date, status: d.status, expected: d.expected == null ? null : cents(d.expected) / 100, paid: cents(Number(d.paid) || 0) / 100, left: cents(Number(d.left) || 0) / 100,
-      paid_on: isDay(d.paid_on) ? d.paid_on : null, paid_from: d.paid_from ? String(d.paid_from).slice(0, 60) : null }));
+      paid_on: isDay(d.paid_on) ? d.paid_on : null, paid_from: d.paid_from ? String(d.paid_from).slice(0, 60) : null,
+      // whether the amount was printed by the issuer (stated) or worked out by the ledger (estimated), and why
+      ...(d.amount_basis === 'stated' || d.amount_basis === 'estimated' ? { amount_basis: d.amount_basis, amount_why: d.amount_why ? String(d.amount_why).slice(0, 200) : null } : {}) }));
+  // A card's next statement before it is out: the ledger's estimate, said to be one.
+  const estimateOf = (e) => (e && isDay(e.due) && Number.isFinite(Number(e.amount)) ? { statement_date: isDay(e.statement_date) ? e.statement_date : null, due: e.due,
+    amount: cents(e.amount) / 100, why: e.why ? String(e.why).slice(0, 200) : null } : null);
   for (const s of file.schedules || []) {
     if (!s || !s.id || !isDay(s.next)) continue;
     const amount = cents(s.amount) / 100;
@@ -232,7 +237,7 @@ function plan(file, uid, known) {
       const bal = st && s.statement.balance != null && Number.isFinite(Number(s.statement.balance)) ? cents(s.statement.balance) / 100 : known ? amount : null;
       const min = st && Number(s.statement.minimum) > 0 ? Number(s.statement.minimum) : Number(s.minimum) > 0 ? Number(s.minimum) : null;
       Object.assign(card.values, { due_date: due, ...(min ? { minimum_payment: min } : {}), ...(s.autopay != null ? { autopay: !!s.autopay } : {}),
-        statement_due: due, statement_balance: bal,
+        statement_due: due, statement_balance: bal, next_estimate: estimateOf(s.estimate),
         ...(st ? { statement_status: st.status, statement_paid: cents(st.paid) / 100, statement_left: cents(st.left) / 100, statement_paid_on: isDay(st.paid_on) ? st.paid_on : null,
           statement_paid_from: st.paid_from ? String(st.paid_from).slice(0, 60) : null } : {}) });
       continue;

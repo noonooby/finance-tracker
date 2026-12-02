@@ -2289,6 +2289,19 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   importHistory(uid, stFile({ date: '2026-11-04', due: '2026-11-25', balance: 431.38, minimum: 431.38, status: 'paid', paid: 431.38, left: 0 }, '2026-12-25'), { replace: true });
   const visaPic = byKey(await mine('credit_cards'), 'visa-2');
   assert.deepEqual([visaPic.due_date, visaPic.statement_balance], ['2026-12-25', 500]);
+  // The next statement, before it is out, comes as an estimate and is shown as one; a file without it clears it.
+  const est = { statement_date: '2026-12-04', due: '2026-12-25', amount: 1143.87, why: 'what the card owes today ($4,664.44), less $3,520.57 in payment plans' };
+  importHistory(uid, { accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], next: '2026-12-25', estimate: est,
+    statement: { date: '2026-11-04', due: '2026-11-25', balance: 431.38, minimum: 431.38, status: 'paid', paid: 431.38, left: 0 } }] }, { replace: true });
+  const visaEst = byKey(await mine('credit_cards'), 'visa-2');
+  assert.deepEqual(visaEst.next_estimate, est);
+  // the person's picture already gave that statement's due date (Dec 25): the real one stands, no estimate beside it
+  assert.equal(F.upcoming({ creditCards: [visaEst] }, new Date(2026, 11, 2)).filter((x) => x.estimated).length, 0);
+  const upE = F.upcoming({ creditCards: [{ ...visaEst, due_date: '2026-11-25' }] }, new Date(2026, 11, 2)).filter((x) => x.kind === 'card' && x.estimated);
+  assert.deepEqual(upE.map((x) => [x.date, x.amount, x.why]), [['2026-12-25', 1143.87, est.why]]);
+  assert.match(upE[0].note, /statement out about Dec 4/);
+  importHistory(uid, { accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], next: '2026-12-25' }] }, { replace: true });
+  assert.equal(byKey(await mine('credit_cards'), 'visa-2').next_estimate, null);
   assert.equal(byKey(banks, 'old-sav').archived, true);
   assert.equal(byKey(loans, 'home-loan').loan_type, 'mortgage');
   assert.equal(byKey(loans, 'loc').balance, 1000);
@@ -2841,4 +2854,15 @@ test('a change made here to a line from the ledger goes back to the ledger: cate
   runQuery(uid, { table: 'transactions', action: 'update', filters: [['id', 'eq', line.id]], values: { description: 'Lunch with Monika' } });
   const last = (await get()).find((l) => l.id === line.id);
   assert.deepEqual([last.user_set.category, last.user_set.description, last.user_set.notes], [other.name, 'Lunch with Monika', 'shared with Monika']);
+});
+
+test('estimates say so: a bill whose amount the ledger estimated is marked, a stated one is not, an estimate of nothing is not listed', async () => {
+  const bill = (name, basis) => ({ id: name, name, amount: 85, frequency: 'monthly', next_date: '2026-12-10', status: 'active',
+    ledger_dues: [{ date: '2026-12-10', status: 'coming', expected: 85, amount_basis: basis, amount_why: basis === 'estimated' ? 'it varies; learned from 14 payments' : 'the same amount each time' }] });
+  const up = F.upcoming({ bills: [bill('Hydro', 'estimated'), bill('Internet', 'stated')], transactions: [] }, new Date(2026, 11, 2));
+  const by = (n) => up.find((x) => x.name === n);
+  assert.deepEqual([by('Hydro').estimated, by('Hydro').why], [true, 'it varies; learned from 14 payments']);
+  assert.equal(!!by('Internet').estimated, false);
+  const card = { id: 'c', name: 'Card', balance: 0, next_estimate: { due: '2026-12-20', amount: 0, why: 'what the card owes today ($0.00)' } };
+  assert.equal(F.upcoming({ creditCards: [card] }, new Date(2026, 11, 2)).filter((x) => x.estimated).length, 0);
 });
