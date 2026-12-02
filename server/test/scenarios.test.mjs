@@ -2884,6 +2884,21 @@ test('questions from the ledger come in with the file, keep your answer, go back
   assert.deepEqual(qs().map((q) => q.id), []);
 });
 
+test('the ledger\'s questions are in To sort out: most money first, each option one tap, a typed answer where it asks for one, the answer shown once given', () => {
+  const asks = [
+    { id: 'row:9', title: 'What was $40.00 at SQ *CAFE?', text: 'Not filed.', money: 40, options: ['Groceries', 'Restaurants & delivery'], free: 'Or type the category' },
+    { id: 'refund:3405:0', title: 'Did Amazon refund $112.99?', text: 'No refund seen.', money: 112.99, options: ['Refund received', 'I kept the item', 'Still waiting'] },
+  ];
+  const list = I.issues({ asks }).filter((i) => i.kind === 'ledger');
+  assert.deepEqual(list.map((i) => i.id), ['ledger:refund:3405:0', 'ledger:row:9']);
+  assert.deepEqual(list[0].fixes.filter((f) => f.do === 'answer').map((f) => f.value), ['Refund received', 'I kept the item', 'Still waiting']);
+  const typed = list[1].fixes.find((f) => f.do === 'answer' && f.input === 'text');
+  assert.ok(typed && typed.ask === 'Or type the category' && typed.max === 200);
+  const done = I.issues({ asks: [{ ...asks[1], answer: 'I kept the item' }] }).find((i) => i.kind === 'ledger');
+  assert.ok(done.text.includes('You answered "I kept the item"'));
+  assert.deepEqual(done.fixes.map((f) => f.label), ['Change the answer', 'Leave it']);
+});
+
 test('what the ledger notes about an account follows the file (a closed one: when and where the money went), unless you changed the note', async () => {
   const S = require(path.join(root, 'server', 'server.js'));
   const uid = S.userFor('account-notes@test.local');
