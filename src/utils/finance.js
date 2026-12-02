@@ -277,9 +277,18 @@ export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bill
       }
     }
   }
-  for (const { bill: b, date, paid } of billDates(bills, transactions, today, end)) {
+  for (const { bill: b, date, paid: seenHere } of billDates(bills, transactions, today, end)) {
     // A bill charged to a card is paid when the card is paid, so it is not another payment you make.
     const onCard = b.payment_method === 'credit_card', onLoan = b.payment_method === 'loan';
+    // The ledger saw this due date paid (or nothing was owed): shown as paid, with when and from where.
+    const q = (Array.isArray(b.ledger_dues) ? b.ledger_dues : []).find((x) => x && x.date === date && (x.status === 'paid' || x.status === 'none'));
+    if (q) {
+      const on = q.paid_on ? ` on ${new Date(`${q.paid_on}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
+      out.push({ date, name: b.name, amount: 0, kind: 'bill', cash: false, auto: true, paid: true, from: q.paid_from || b.payment_method_name || null,
+        note: q.status === 'none' ? 'nothing owed' : `paid ${cad(q.paid)}${on}${q.paid_from ? ` from ${q.paid_from}` : ''}` });
+      continue;
+    }
+    const paid = seenHere;
     out.push({ date, name: b.name, amount: round2(Number(b.amount) || 0), kind: 'bill', cash: !paid && !onCard && !onLoan, auto: !!paid || onCard || onLoan, paid: !!paid, from: b.payment_method_name || null,
       note: paid ? 'recorded' : onCard ? `charged to the card, repeats ${b.frequency}` : onLoan ? `added to what is owed, repeats ${b.frequency}` : `repeats ${b.frequency}` });
   }

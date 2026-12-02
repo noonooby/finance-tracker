@@ -2389,6 +2389,34 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   fs.rmSync(path.join(dir, 'export.key')); fs.rmSync(path.join(dir, 'export.user'));
 });
 
+test('ledger due dates: a bill and a loan carry what the ledger saw (paid, when, from where); it follows the ledger even after the bill was edited; upcoming shows it paid', async () => {
+  const { importHistory, userFor } = require(path.join(root, 'server', 'server.js'));
+  const uid = userFor('dues@test.local');
+  const accounts = [
+    { key: 'd-chq', institution: 'Bank', name: 'Dues chequing', kind: 'chequing', currency: 'CAD', balance: 900, balance_date: '2026-11-27', closed: false },
+    { key: 'd-ikea', institution: 'RBC', name: 'IKEA loan', kind: 'loan', currency: 'CAD', balance: 2000, balance_date: '2026-11-27', closed: false, rate: 0, payment_amount: 264.43, frequency: 'monthly', next_due: '2026-12-16' },
+  ];
+  const hydro = { id: 'hydro', kind: 'bill', name: 'Hydro', payee: 'Hydro', amount: 85, next: '2026-12-01', every: 'monthly', remind: true,
+    dues: [{ date: '2026-11-01', status: 'paid', expected: 85, paid: 85, left: 0, paid_on: '2026-11-02', paid_from: 'Triangle Mastercard 5826' }, { date: '2026-12-01', status: 'due', expected: 85, paid: 0, left: 85, paid_on: null, paid_from: null }] };
+  const ikea = { id: 'ikea', kind: 'loan', name: 'IKEA loan', payee: 'IKEA', account: 'd-ikea', amount: 264.43, next: '2026-12-16', every: 'monthly',
+    dues: [{ date: '2026-11-16', status: 'paid', expected: 264.43, paid: 264.43, left: 0, paid_on: '2026-11-17', paid_from: 'Dues chequing' }] };
+  importHistory(uid, { accounts, lines: [], schedules: [hydro, ikea] });
+  const { token } = await api('/api/dev-login', { email: 'dues@test.local' });
+  const mine = async (table) => (await (await realFetch(`${base}/api/db`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ table, action: 'select' }) })).json()).data;
+  let bill = (await mine('bills')).find((b) => b.name === 'Hydro');
+  assert.deepEqual(bill.ledger_dues.map((d) => [d.date, d.status]), [['2026-11-01', 'paid'], ['2026-12-01', 'due']]);
+  assert.deepEqual((await mine('loans')).find((l) => l.name === 'IKEA loan').ledger_dues.map((d) => [d.date, d.status, d.paid_from]), [['2026-11-16', 'paid', 'Dues chequing']]);
+  // the person renames the bill; the ledger later sees Dec 1 paid: the name stays theirs, the status follows the ledger
+  await (await realFetch(`${base}/api/db`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ table: 'bills', action: 'update', values: { name: 'Electricity' }, filters: [['id', 'eq', bill.id]] }) })).json();
+  importHistory(uid, { accounts, lines: [], schedules: [{ ...hydro, dues: [hydro.dues[0], { ...hydro.dues[1], status: 'paid', paid: 85, left: 0, paid_on: '2026-12-01', paid_from: 'Triangle Mastercard 5826' }] }] }, { replace: true });
+  bill = (await mine('bills')).find((b) => b.id === bill.id);
+  assert.equal(bill.name, 'Electricity');
+  assert.deepEqual(bill.ledger_dues.map((d) => [d.date, d.status]), [['2026-11-01', 'paid'], ['2026-12-01', 'paid']]);
+  const up = F.upcoming({ bills: [bill] }, new Date(2026, 10, 28)).find((x) => x.kind === 'bill' && x.date === '2026-12-01');
+  assert.deepEqual([up.paid, up.cash], [true, false]);
+  assert.match(up.note, /paid \$85\.00 on Dec 1 from Triangle Mastercard 5826/);
+});
+
 test('a ledger correction that pairs rows anew: two lines become one payment, a pair is split and paired again, nothing is doubled', async () => {
   const { importHistory, userFor } = require(path.join(root, 'server', 'server.js'));
   const uid = userFor('regroup@test.local');

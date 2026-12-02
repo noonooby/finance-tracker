@@ -806,6 +806,7 @@ function importHistory(uid, file, opts = {}) {
       if (a.table === 'credit_cards' && a.values.statement_status && String(a.values.statement_due || '') >= String(add.statement_due || was.statement_due || '')) {
         for (const k of PAID_KEYS) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
+      if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }
@@ -814,9 +815,12 @@ function importHistory(uid, file, opts = {}) {
     const keepBill = (b) => db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(b), 'bills', String(b.id), uid);
     for (const b of p.bills) {
       if (!has('bills', b.id)) { insertRow(uid, 'bills', { ...b, created_at: now() }); out.bills++; continue; }
+      // What the ledger saw of its due dates is a fact, not a setting: it follows the ledger even when the person changed the bill.
+      const cur = selectRows(uid, { table: 'bills', filters: [['id', 'eq', b.id]], limit: 1 })[0];
+      if (cur && b.ledger_dues && JSON.stringify(cur.ledger_dues || null) !== JSON.stringify(b.ledger_dues)) { keepBill({ ...cur, ledger_dues: b.ledger_dues }); out.bills_changed++; }
       const was = opts.replace && asBrought(b.id);
       if (!was || was.status !== 'active') continue;
-      const next = { ...was, name: b.name, amount: b.amount, frequency: b.frequency, next_date: b.next_date, remind: b.remind, notes: b.notes,
+      const next = { ...was, name: b.name, amount: b.amount, frequency: b.frequency, next_date: b.next_date, remind: b.remind, notes: b.notes, ...(b.ledger_dues ? { ledger_dues: b.ledger_dues } : {}),
         ...(b.end_date || was.end_date ? { end_date: b.end_date || null } : {}), ...(b.loan_id ? { loan_id: b.loan_id } : {}),
         ...(b.payment_method ? { payment_method: b.payment_method, payment_method_id: b.payment_method_id, payment_method_name: b.payment_method_name } : {}) };
       if (JSON.stringify(next) !== JSON.stringify(was)) { keepBill(next); out.bills_changed++; }

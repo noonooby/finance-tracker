@@ -209,6 +209,12 @@ function plan(file, uid, known) {
   const FREQ = { weekly: 'weekly', biweekly: 'biweekly', monthly: 'monthly', quarterly: 'quarterly', yearly: 'yearly', annual: 'yearly', once: 'once' };
   const tail = (s) => (String(s || '').match(/(\d{4})\D*$/) || [])[1] || null;
   const named = (name) => accounts.find((a) => a.name.toLowerCase() === String(name || '').trim().toLowerCase());
+  // What the ledger saw of each due date (paid, part paid, due, coming, not seen yet, nothing owed): it decides reminders and Home.
+  const STATUS = ['paid', 'part', 'due', 'coming', 'not_seen', 'none', 'unknown'];
+  const dueList = (s) => (Array.isArray(s.dues) ? s.dues : []).filter((d) => d && isDay(d.date) && STATUS.includes(d.status))
+    .filter((d, i, all) => d.date < s.next || all.filter((e) => e.date >= s.next).indexOf(d) < 3).slice(-30)
+    .map((d) => ({ date: d.date, status: d.status, expected: d.expected == null ? null : cents(d.expected) / 100, paid: cents(Number(d.paid) || 0) / 100, left: cents(Number(d.left) || 0) / 100,
+      paid_on: isDay(d.paid_on) ? d.paid_on : null, paid_from: d.paid_from ? String(d.paid_from).slice(0, 60) : null }));
   for (const s of file.schedules || []) {
     if (!s || !s.id || !isDay(s.next)) continue;
     const amount = cents(s.amount) / 100;
@@ -241,7 +247,8 @@ function plan(file, uid, known) {
     const loanOf = (s.kind === 'loan' || s.kind === 'bnpl') ? (accounts.find((a) => a.table === 'loans' && s.account && a.key === String(s.account))
       || accounts.find((a) => a.table === 'loans' && s.payee && a.name.toLowerCase().includes(String(s.payee).toLowerCase()))) : null;
     const mine = loanOf && Number(loanOf.values.payment_amount) > 0;
-    if (mine || !(amount > 0) || !FREQ[s.every]) continue;
+    if (mine) { loanOf.values.ledger_dues = [...(loanOf.values.ledger_dues || []), ...dueList(s)].sort((x, y) => x.date.localeCompare(y.date)); continue; }
+    if (!(amount > 0) || !FREQ[s.every]) continue;
     if (loanOf) loanOf.values.paid_by_bills = true;
     // A bill is tied to its payments by the merchant's key: the one its recent purchases carry, when one fits the payee and no
     // other bill has it (a merchant has one tracked bill).
@@ -258,7 +265,7 @@ function plan(file, uid, known) {
     const onBank = named_ && named_.table === 'bank_accounts' ? named_ : null;
     const onCard = named_ ? (named_.table === 'credit_cards' ? named_ : null)
       : s.via_card ? accounts.filter((a) => a.table === 'credit_cards' && paidBy.startsWith(a.name.toLowerCase())).sort((x, y) => y.name.length - x.name.length)[0] : null;
-    bills.push({ id: `h_${slug(s.id)}_${u8}`, key, name: String(s.name).slice(0, 60), amount, frequency: FREQ[s.every], next_date: s.next, status: 'active', remind: s.remind === true,
+    bills.push({ id: `h_${slug(s.id)}_${u8}`, key, name: String(s.name).slice(0, 60), amount, frequency: FREQ[s.every], next_date: s.next, status: 'active', remind: s.remind === true, ledger_dues: dueList(s),
       ...(onCard ? { payment_method: 'credit_card', payment_method_id: onCard.id, payment_method_name: onCard.name } : {}),
       ...(onLoan ? { payment_method: 'loan', payment_method_id: onLoan.id, payment_method_name: onLoan.name } : {}),
       ...(onBank ? { payment_method: 'bank_account', payment_method_id: onBank.id, payment_method_name: onBank.name } : {}),

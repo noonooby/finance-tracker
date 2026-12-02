@@ -106,17 +106,31 @@ function dueFor(rows, today, soon) {
       body: st === 'part' ? `${money(c.statement_left)} left of the ${money(c.statement_balance)} statement.`
         : `Balance ${money(c.balance)}${Number(c.minimum_payment) > 0 ? `, minimum ${money(c.minimum_payment)}` : ''}.`, url: '/cards' });
   }
+  // What the ledger saw of a bill's or loan's due dates: paid (or nothing owed) is not reminded; a date that passed with no payment
+  // seen in any account gets one reminder to check it (up to 45 days after: a bank file can come late) (its id is the date, so it is sent once).
+  const ledgerDue = (x, d) => (Array.isArray(x.ledger_dues) ? x.ledger_dues : []).find((q) => q && q.date === d);
+  const settled = (x, d) => { const q = ledgerDue(x, d); return !!q && (q.status === 'paid' || q.status === 'none'); };
+  const md = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const back = (() => { const x = parse(today); x.setDate(x.getDate() - 45); return iso(x); })();
+  const checks = (x, kind) => (Array.isArray(x.ledger_dues) ? x.ledger_dues : []).filter((q) => q && q.status === 'not_seen' && q.date >= back && q.date < today)
+    .forEach((q) => out.push({ id: `check:${kind}:${x.id}:${q.date}`, date: today, title: `Check: ${x.name} was due ${md(q.date)}`,
+      body: `It was due ${md(q.date)}, and no payment has shown up in your accounts yet. If it was paid, it will show once the bank sends it; if not, it still needs paying.`, url: kind === 'loan' ? '/loans' : '/bills' }));
   for (const l of rows('loans')) {
     if (l.on_card_id || l.connected_payment_source || !(Number(l.balance) > 0)) continue;
+    checks(l, 'loan');
     const d = coming(l.next_payment_date, l.frequency || 'monthly', ['weekly', 'biweekly'].includes(l.frequency) ? null : l.start_date);
+    if (settled(l, d)) continue;
     if (d === today || d === soon) out.push({ id: `loan:${l.id}:${d}:${d === today ? 0 : 2}`, date: d, title: `${l.name} payment due ${when(d)}`,
       body: `${money(Math.min(Number(l.balance), Number(l.payment_amount) || Number(l.balance)))} to pay.`, url: '/loans' });
   }
   for (const b of rows('bills')) {
-    if (b.status !== 'active' || b.remind === false || !b.next_date) continue;
+    if (b.status !== 'active' || !b.next_date) continue;
+    checks(b, 'bill');
+    if (b.remind === false) continue;
     let d = String(b.next_date).slice(0, 10);
     const anchor = parse(d) ? parse(d).getDate() : undefined;
     for (let i = 0; d && d < today && i < 600; i++) d = nextBill(d, b.frequency, anchor);
+    if (settled(b, d)) continue;
     // A bill that has ended is not reminded of.
     if (b.end_date && d && d > String(b.end_date).slice(0, 10)) continue;
     // Already recorded (same merchant within 4 days, amount within 15%): no reminder.

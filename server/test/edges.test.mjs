@@ -993,6 +993,27 @@ test('typed: a sentence can add an account it names, match one you have, and sta
 });
 
 // ---------- a card statement already paid (2026-12-02): the ledger sends each card's statement with whether it was paid ----------
+test('due: a bill or loan the ledger saw paid is not reminded; one whose payment was not seen gets one check reminder; coming stays as before', () => {
+  const B = (id, name, more) => ({ id, name, status: 'active', frequency: 'monthly', amount: 85, next_date: TODAY, ...more });
+  const list = due({
+    bills: [
+      B('b1', 'Hydro', { ledger_dues: [{ date: TODAY, status: 'paid', paid: 85, paid_on: '2026-11-20', paid_from: 'Triangle Mastercard 5826' }] }),
+      B('b2', 'Condo fees', { amount: 918.64, next_date: '2026-12-19', ledger_dues: [{ date: '2026-11-19', status: 'not_seen' }] }),
+      B('b3', 'Beanfield', { ledger_dues: [{ date: TODAY, status: 'coming' }] }),
+      B('b4', 'Old bill', { next_date: '2026-12-25', ledger_dues: [{ date: '2026-09-01', status: 'not_seen' }] }),   // missed long ago: no longer nagged
+      B('b5', 'Car lease', { remind: false, next_date: '2026-12-25', ledger_dues: [{ date: '2026-10-25', status: 'not_seen' }] }),   // automatic, and its bank file came late: still checked
+    ],
+    loans: [
+      { id: 'l1', name: 'IKEA loan', balance: 2000, payment_amount: 264.43, next_payment_date: TODAY, frequency: 'monthly', ledger_dues: [{ date: TODAY, status: 'paid' }] },
+      { id: 'l2', name: 'PayPlan', balance: 549.75, payment_amount: 549.75, next_payment_date: '2026-12-19', frequency: 'monthly', ledger_dues: [{ date: '2026-11-18', status: 'not_seen' }] },
+    ],
+  });
+  assert.deepEqual(list.map((x) => x.title).sort(), ['Beanfield due today', 'Check: Car lease was due Oct 25', 'Check: Condo fees was due Nov 19', 'Check: PayPlan was due Nov 18']);
+  assert.match(list.find((x) => x.title.startsWith('Check: Condo')).body, /no payment has shown up in your accounts yet/);
+  // one reminder per missed date: its id is the bill and the date, so it is sent once
+  assert.equal(list.find((x) => x.title.startsWith('Check: Condo')).id, 'check:bill:b2:2026-11-19');
+});
+
 test('due: a card whose statement is paid is not reminded; part paid says what is left; an older paid statement does not silence a new one', () => {
   const card = (id, more) => ({ id, name: `Card ${id}`, balance: 400, due_date: TODAY, statement_due: TODAY, statement_balance: 255.08, minimum_payment: 10, ...more });
   const list = due({ credit_cards: [
