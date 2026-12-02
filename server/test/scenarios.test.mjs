@@ -2867,6 +2867,8 @@ test('questions from the ledger come in with the file, keep your answer, go back
   const chq = { key: 'chq', institution: 'Bank', name: 'Chequing', kind: 'chequing', currency: 'CAD', balance: 100, balance_date: '2026-11-27', closed: false };
   const q1 = { id: 'refund:3405', kind: 'refund', title: 'Did Amazon refund $112.99 for the Nanoleaf return?', text: 'Returned Oct 17; no refund seen.', money: 112.99, options: ['Refund received', 'I kept the item', 'Still waiting'] };
   const q2 = { id: 'row:99', kind: 'category', title: 'What was $40.00 at SQ *CAFE on Nov 3?', text: 'Not yet filed.', money: 40, options: ['Restaurants & delivery', 'Groceries'], free: 'Or type the category' };
+  // The ledger's sync keeps them on the way in (the file it imports is the part that differs, questions whole).
+  assert.deepEqual(require(path.join(root, 'server', 'ledger-sync')).differing({ accounts: [chq], lines: [line], questions: [q1, q2] }, S.exportData(uid)).questions.map((q) => q.id), ['refund:3405', 'row:99']);
   S.importHistory(uid, { accounts: [chq], lines: [line], questions: [q1, q2] });
   const qs = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'ledger_questions' AND user_id = ?").all(uid).map((x) => JSON.parse(x.data));
   assert.deepEqual(qs().map((q) => q.id).sort(), ['refund:3405', 'row:99']);

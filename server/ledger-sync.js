@@ -63,7 +63,9 @@ function differing(d, live, R = rulesNow()) {
     for (const y of [...(lineIds.get(x) || []), ...(grp.get(by.get(x).transfer_id) || [])]) if (by.has(y) && !want.has(y)) { want.add(y); todo.push(y); }
   }
   const rules = { ...R, refunds: [...new Set([...(R.refunds || []), 'Housing: Rent'])].sort() };
-  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], ...(d.later_lines ? { later_lines: d.later_lines } : {}) };
+  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], ...(d.later_lines ? { later_lines: d.later_lines } : {}),
+    // what the ledger asks the person goes through whole on every sync
+    ...(Array.isArray(d.questions) ? { questions: d.questions } : {}) };
 }
 
 module.exports = { differing };
