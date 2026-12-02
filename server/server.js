@@ -891,7 +891,8 @@ function importHistory(uid, file, opts = {}) {
           seen.add(x);
           const t = lineOf.get(x), n = planned.get(x);
           if (t && !old.has(t)) { old.add(t); queue.push(...idsOf(t)); }
-          if (!n) whole = false; else if (!now_.has(n)) { now_.add(n); queue.push(...idsOf(n)); }
+          // a row the ledger withdrew (a guessed side it corrected) is accounted for: the line is rebuilt the way the file pairs it now
+          if (!n) whole = whole && !!(opts.gone && opts.gone.has(x)); else if (!now_.has(n)) { now_.add(n); queue.push(...idsOf(n)); }
         }
         for (const n of now_) done.add(n.id);
         if (old.size === now_.size && [...now_].every((n) => { const t = lineOf.get(idsOf(n)[0]); return t && t.id === n.id && same(idsOf(t), idsOf(n)); })) continue;
@@ -1037,7 +1038,7 @@ function ledgerPush(req, b) {
       if (ids.length && ids.every((x) => gone.has(x))) { db.prepare('DELETE FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').run('transactions', String(t.id), uid); withdrawn++; }
     }
   });
-  const out = importHistory(uid, file, { replace: true, addNew: true });
+  const out = importHistory(uid, file, { replace: true, addNew: true, gone });
   tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);

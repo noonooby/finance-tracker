@@ -2417,6 +2417,27 @@ test('ledger due dates: a bill and a loan carry what the ledger saw (paid, when,
   assert.match(up.note, /paid \$85\.00 on Dec 1 from Triangle Mastercard 5826/);
 });
 
+test('a guess the ledger corrected: the guessed side is withdrawn and the other side pairs with the real row; the app follows, nothing doubled', async () => {
+  const { importHistory, userFor } = require(path.join(root, 'server', 'server.js'));
+  const uid = userFor('guess@test.local');
+  const acc = [
+    { key: 'g-neo', institution: 'Neo', name: 'Guess Neo', kind: 'chequing', currency: 'CAD', balance: 0, balance_date: '2026-12-01', closed: false },
+    { key: 'g-ws', institution: 'WS', name: 'Guess WS', kind: 'chequing', currency: 'CAD', balance: 0, balance_date: '2026-12-01', closed: false },
+    { key: 'g-loan', institution: 'RBC', name: 'Guess loan', kind: 'loan', currency: 'CAD', balance: 549.75, balance_date: '2026-12-01', closed: false },
+  ];
+  const L = (id, account, amount, transfer_id) => ({ id, date: '2026-11-30', account, description: `ROW ${id}`, amount, currency: 'CAD', category: 'Transfer: Loan/BNPL payment', transfer_id });
+  // first the email named no account and the ledger guessed Neo: one payment line, Neo -> loan
+  importHistory(uid, { accounts: acc, lines: [L('n1', 'g-neo', -549.75, 'P1'), L('l1', 'g-loan', 549.75, 'P1')] });
+  const { token } = await api('/api/dev-login', { email: 'guess@test.local' });
+  const mine = async () => (await (await realFetch(`${base}/api/db`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ table: 'transactions', action: 'select' }) })).json()).data;
+  assert.deepEqual((await mine()).map((t) => (t.external_ids || [t.external_id]).slice().sort().join()), ['l1,n1']);
+  // then the ledger corrects it: n1 is withdrawn, the loan side now pairs with the WS row w1
+  const out = importHistory(uid, { accounts: acc, lines: [L('w1', 'g-ws', -549.75, 'P2'), L('l1', 'g-loan', 549.75, 'P2')] }, { replace: true, addNew: true, gone: new Set(['n1']) });
+  assert.equal(out.kept_shape, 0);
+  const tx = await mine();
+  assert.deepEqual(tx.map((t) => (t.external_ids || [t.external_id]).slice().sort().join()), ['l1,w1']);
+});
+
 test('a ledger correction that pairs rows anew: two lines become one payment, a pair is split and paired again, nothing is doubled', async () => {
   const { importHistory, userFor } = require(path.join(root, 'server', 'server.js'));
   const uid = userFor('regroup@test.local');
