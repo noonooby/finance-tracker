@@ -63,7 +63,9 @@ function plan(file, uid, known) {
       external_key: String(a.key), snapshot_date: a.balance_date, balance_as_of: a.balance_date, archived: !!a.closed, ...(a.closed ? { info_off: true } : {}), source: 'import',
       ...(a.currency && a.currency !== 'CAD' ? { currency: String(a.currency).slice(0, 3) } : {}), ...(a.note ? { notes: String(a.note).slice(0, 300) } : {}),
       ...(a.opening_balance && Number.isFinite(Number(a.opening_balance.amount)) ? { opening_balance: Number(a.opening_balance.amount), opening_note: String(a.opening_balance.note || '').slice(0, 200) } : {}),
-      ...(a.autopay != null ? { autopay: !!a.autopay } : {}) };
+      ...(a.autopay != null ? { autopay: !!a.autopay } : {}),
+      // Where the file got a balance it keeps without lines (a plan's open instalments, a lender's schedule).
+      ...(a.balance_source ? { balance_source: String(a.balance_source).slice(0, 200) } : {}) };
     if (table === 'bank_accounts') v.account_type = kind === 'savings' ? 'savings' : kind === 'cash' ? 'cash' : 'checking';
     if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null });
     if (table === 'loans') Object.assign(v, { principal: balance, interest_rate: Number(a.rate) || 0, payment_amount: Number(a.payment_amount) || 0, frequency: a.frequency || 'monthly',

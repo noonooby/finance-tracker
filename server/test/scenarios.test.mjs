@@ -2796,6 +2796,32 @@ test('a plan the ledger later marks closed (moved to another firm) is put away a
   assert.equal(get().archived, false);
 });
 
+test('an account whose balance the ledger keeps without lines (a plan, a lender schedule) follows each newer balance, unless you set it here', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('kept-balance@test.local');
+  const line = { id: '1', date: '2026-03-20', account: 'chq', description: 'PAYROLL', amount: 100, currency: 'CAD', category: 'Income: Payroll', transfer_id: null };
+  const chq = { key: 'chq', institution: 'Bank', name: 'Chequing', kind: 'chequing', currency: 'CAD', balance: 100, balance_date: '2026-11-27', closed: false };
+  const plan = (balance, day, source = 'Klarna: 5 instalments not yet paid') => ({ key: 'klarna', institution: 'Klarna', name: 'Klarna (Pay in 4)', kind: 'bnpl', currency: 'CAD', balance, balance_date: day, closed: false, ...(source ? { balance_source: source } : {}) });
+  S.importHistory(uid, { accounts: [chq, plan(221.14, '2026-11-27')], lines: [line] });
+  const get = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'loans' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'klarna');
+  assert.deepEqual([get().balance, get().balance_source], [221.14, 'Klarna: 5 instalments not yet paid']);
+  S.importHistory(uid, { accounts: [chq, plan(202.22, '2026-11-30')], lines: [line] }, { replace: true, addNew: true });
+  assert.deepEqual([get().balance, get().balance_as_of], [202.22, '2026-11-30']);
+  const pts = S.db.prepare("SELECT data FROM rows WHERE tbl = 'balance_points' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).filter((p) => p.account_id === get().id);
+  assert.ok(pts.some((p) => p.date === '2026-11-30' && p.value === 202.22), 'the new balance is a dated point in the history');
+  // An older reading never replaces a newer one.
+  S.importHistory(uid, { accounts: [chq, plan(250, '2026-11-01')], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().balance, 202.22);
+  // An account with lines keeps its balance from its lines, not from the file's figure.
+  S.importHistory(uid, { accounts: [{ ...chq, balance: 999, balance_date: '2026-12-01' }, plan(202.22, '2026-11-30')], lines: [line] }, { replace: true, addNew: true });
+  const c = S.db.prepare("SELECT data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'chq');
+  assert.equal(c.balance, 100);
+  // A balance set here by hand stays until you change it again.
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.balance', 180, '$.balance_as_of', '2026-12-01') WHERE tbl = 'loans' AND user_id = ? AND id = ?").run(uid, String(get().id));
+  S.importHistory(uid, { accounts: [chq, plan(150, '2026-12-02')], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().balance, 180);
+});
+
 test('what the ledger notes about an account follows the file (a closed one: when and where the money went), unless you changed the note', async () => {
   const S = require(path.join(root, 'server', 'server.js'));
   const uid = S.userFor('account-notes@test.local');

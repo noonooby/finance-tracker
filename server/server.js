@@ -784,6 +784,16 @@ function importHistory(uid, file, opts = {}) {
         if (!!a.values.paid_by_bills !== !!was.paid_by_bills) add.paid_by_bills = !!a.values.paid_by_bills;
       }
       if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
+      // An account whose balance the file keeps without lines (a plan's open instalments, a lender's schedule, a plan statement)
+      // follows each newer reading of the file, with its source. A balance set here by hand since the file's last one stays.
+      if (was.source === 'import' && a.values.balance_source && !was.archived && !a.values.archived) {
+        const byHand = was.file_balance != null ? Math.round(Number(was.balance) * 100) !== Math.round(Number(was.file_balance) * 100) || was.balance_as_of !== was.file_balance_as_of
+          : !!(was.balance_as_of && was.snapshot_date && was.balance_as_of !== was.snapshot_date);
+        if (!byHand && a.values.balance_as_of > (was.balance_as_of || '')) {
+          Object.assign(add, { balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.snapshot_date, file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of });
+        }
+        if (a.values.balance_source !== was.balance_source) add.balance_source = a.values.balance_source;
+      }
       // An account from the file that the file now says is closed (its money moved elsewhere) is put away here too, at its last
       // balance and date, so it stops counting and stops being asked about. Opening it again stays yours.
       if (was.source === 'import' && a.values.archived && !was.archived && !was.closed_by_file) {
