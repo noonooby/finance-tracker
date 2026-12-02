@@ -2866,3 +2866,21 @@ test('estimates say so: a bill whose amount the ledger estimated is marked, a st
   const card = { id: 'c', name: 'Card', balance: 0, next_estimate: { due: '2026-12-20', amount: 0, why: 'what the card owes today ($0.00)' } };
   assert.equal(F.upcoming({ creditCards: [card] }, new Date(2026, 11, 2)).filter((x) => x.estimated).length, 0);
 });
+
+test('a plan whose dates the ledger estimated says so: the date is marked, the stated amount is not called an estimate', () => {
+  const { plan } = require(path.join(root, 'server', 'history.js'));
+  const p = plan({
+    accounts: [{ key: 'paylater', institution: 'Affirm', name: 'Affirm loans', kind: 'bnpl', currency: 'CAD', balance: 0, balance_date: '2026-12-02' }],
+    lines: [],
+    schedules: [{ id: 'plan-new', name: 'Affirm: vacuum', kind: 'bnpl', payee: 'Affirm', amount: 94.16, next: '2027-01-01', every: 'monthly', until: '2027-06-01',
+      dues: [{ date: '2027-01-01', status: 'coming', expected: 94.16, paid: 0, left: 0, amount_basis: 'stated', amount_why: 'the instalment set by the plan',
+        date_basis: 'estimated', date_why: 'approved on Dec 1; the plan starts when the shop processes the order' }] }],
+  }, 'u1');
+  const b = p.bills.find((x) => x.name === 'Affirm: vacuum');
+  assert.deepEqual([b.ledger_dues[0].date_basis, b.ledger_dues[0].date_why], ['estimated', 'approved on Dec 1; the plan starts when the shop processes the order']);
+  const up = F.upcoming({ bills: [{ ...b, status: 'active' }], transactions: [] }, new Date(2026, 11, 2)).find((x) => x.name === 'Affirm: vacuum');
+  assert.deepEqual([up.estimated, up.date_estimated, up.why], [true, true, 'approved on Dec 1; the plan starts when the shop processes the order']);
+  // a stated date with a stated amount is not marked
+  const s = { ...b, status: 'active', ledger_dues: [{ ...b.ledger_dues[0], date_basis: 'stated' }] };
+  assert.equal(!!F.upcoming({ bills: [s], transactions: [] }, new Date(2026, 11, 2)).find((x) => x.name === 'Affirm: vacuum').estimated, false);
+});

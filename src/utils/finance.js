@@ -298,7 +298,8 @@ export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bill
     const paid = seenHere;
     const lq = (Array.isArray(b.ledger_dues) ? b.ledger_dues : []).find((x) => x && x.date === date);
     out.push({ date, name: b.name, amount: round2(Number(b.amount) || 0), kind: 'bill', cash: !paid && !onCard && !onLoan, auto: !!paid || onCard || onLoan, paid: !!paid, from: b.payment_method_name || null,
-      ...(lq && lq.amount_basis === 'estimated' && !paid ? { estimated: true, why: lq.amount_why || null } : {}),
+      ...(lq && lq.amount_basis === 'estimated' && !paid ? { estimated: true, why: lq.amount_why || null }
+        : lq && lq.date_basis === 'estimated' && !paid ? { estimated: true, date_estimated: true, why: lq.date_why || null } : {}),
       note: paid ? 'recorded' : onCard ? `charged to the card, repeats ${b.frequency}` : onLoan ? `added to what is owed, repeats ${b.frequency}` : `repeats ${b.frequency}` });
   }
   return out.sort((a, b) => String(a.date).localeCompare(String(b.date)));

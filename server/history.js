@@ -216,7 +216,9 @@ function plan(file, uid, known) {
     .map((d) => ({ date: d.date, status: d.status, expected: d.expected == null ? null : cents(d.expected) / 100, paid: cents(Number(d.paid) || 0) / 100, left: cents(Number(d.left) || 0) / 100,
       paid_on: isDay(d.paid_on) ? d.paid_on : null, paid_from: d.paid_from ? String(d.paid_from).slice(0, 60) : null,
       // whether the amount was printed by the issuer (stated) or worked out by the ledger (estimated), and why
-      ...(d.amount_basis === 'stated' || d.amount_basis === 'estimated' ? { amount_basis: d.amount_basis, amount_why: d.amount_why ? String(d.amount_why).slice(0, 200) : null } : {}) }));
+      ...(d.amount_basis === 'stated' || d.amount_basis === 'estimated' ? { amount_basis: d.amount_basis, amount_why: d.amount_why ? String(d.amount_why).slice(0, 200) : null } : {}),
+      // a date the ledger worked out (a plan the shop has not processed yet): said to be one, and why
+      ...(d.date_basis === 'estimated' ? { date_basis: 'estimated', date_why: d.date_why ? String(d.date_why).slice(0, 200) : null } : {}) }));
   // A card's next statement before it is out: the ledger's estimate, said to be one.
   const estimateOf = (e) => (e && isDay(e.due) && Number.isFinite(Number(e.amount)) ? { statement_date: isDay(e.statement_date) ? e.statement_date : null, due: e.due,
     amount: cents(e.amount) / 100, why: e.why ? String(e.why).slice(0, 200) : null } : null);

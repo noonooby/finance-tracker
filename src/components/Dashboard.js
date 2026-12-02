@@ -176,12 +176,12 @@ export default function Dashboard() {
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-medium truncate">{x.name}</span>
                 <span className="block text-xs text-muted truncate">
-                  {x.estimated && <span className="font-medium text-fg">Estimated · </span>}
+                  {x.estimated && <span className="font-medium text-fg">{x.date_estimated ? 'Date estimated · ' : 'Estimated · '}</span>}
                   {x.kind === 'card' && x.paid ? x.note.charAt(0).toUpperCase() + x.note.slice(1)
                     : <>{x.kind === 'bill' ? `Bill${x.from ? ` · ${x.from}` : ''} · ${x.note}` : x.kind === 'promo_end' ? x.note : x.auto ? `Autopay from ${x.from}` : 'You pay'}{x.note && x.kind !== 'promo_end' && x.kind !== 'bill' ? ` · ${x.note}` : ''}</>}
                 </span>
               </span>
-              {x.amount != null && !(x.kind === 'card' && x.paid) && <span className="text-sm font-semibold tabular-nums" title={x.estimated && x.why ? `Estimated: ${x.why}` : undefined}>{formatCurrency(x.amount)}</span>}
+              {x.amount != null && !(x.kind === 'card' && x.paid) && <span className="text-sm font-semibold tabular-nums" title={x.estimated && x.why ? `${x.date_estimated ? 'Date estimated' : 'Estimated'}: ${x.why}` : undefined}>{formatCurrency(x.amount)}</span>}
               {x.paid ? <Check size={14} className="text-positive" aria-label="Recorded" />
                 : x.kind !== 'promo_end' && (x.auto ? <Repeat size={14} className="text-muted" aria-label="Automatic" /> : <Hand size={14} className="text-warning" aria-label="You pay" />)}
             </Row>
