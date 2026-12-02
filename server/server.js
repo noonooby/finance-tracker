@@ -786,11 +786,16 @@ function importHistory(uid, file, opts = {}) {
       if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
       // An account whose balance the file keeps without lines (a plan's open instalments, a lender's schedule, a plan statement)
       // follows each newer reading of the file, with its source. A balance set here by hand since the file's last one stays.
-      if (was.source === 'import' && a.values.balance_source && !was.archived && !a.values.archived) {
-        const byHand = was.file_balance != null ? Math.round(Number(was.balance) * 100) !== Math.round(Number(was.file_balance) * 100) || was.balance_as_of !== was.file_balance_as_of
+      if (was.source === 'import' && a.values.balance_source && !was.archived && !(a.values.archived && !a.values.on_card_id)) {
+        // A plan inside a card is billed down here on its due dates; that is not a change by hand, and the ledger's reading after
+        // the next statement is the one that counts.
+        const onCard = a.values.on_card_id && was.on_card_id;
+        const byHand = onCard ? false : was.file_balance != null ? Math.round(Number(was.balance) * 100) !== Math.round(Number(was.file_balance) * 100) || was.balance_as_of !== was.file_balance_as_of
           : !!(was.balance_as_of && was.snapshot_date && was.balance_as_of !== was.snapshot_date);
-        if (!byHand && a.values.balance_as_of > (was.balance_as_of || '')) {
+        const newer = onCard ? a.values.balance_as_of > (was.file_balance_as_of || was.snapshot_date || '') : a.values.balance_as_of > (was.balance_as_of || '');
+        if (!byHand && newer) {
           Object.assign(add, { balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.snapshot_date, file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of });
+          if (onCard) Object.assign(add, { next_payment_date: a.values.next_payment_date, ...(Number(a.values.payment_amount) > 0 ? { payment_amount: a.values.payment_amount } : {}) });
         }
         if (a.values.balance_source !== was.balance_source) add.balance_source = a.values.balance_source;
       }

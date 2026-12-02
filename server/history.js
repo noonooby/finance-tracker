@@ -31,7 +31,7 @@ const NEITHER = /^(transfer|investment activity)\b|^loan proceeds$|^home purchas
 const DEBT = /^debt:/i;
 const REFUND = /^refunds? (&|and) credits$/i;
 const TABLE = { chequing: 'bank_accounts', checking: 'bank_accounts', savings: 'bank_accounts', cash: 'bank_accounts', other: 'bank_accounts',
-  credit_card: 'credit_cards', loan: 'loans', bnpl: 'loans', investment: 'investments' };
+  credit_card: 'credit_cards', loan: 'loans', bnpl: 'loans', plan: 'loans', investment: 'investments' };
 const METHOD = { bank_accounts: 'bank_account', credit_cards: 'credit_card', loans: 'loan', investments: 'investment' };
 const OUTSIDE = { method: 'outside', id: null, name: 'An account not in the app' };
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
@@ -70,11 +70,17 @@ function plan(file, uid, known) {
     if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null });
     if (table === 'loans') Object.assign(v, { principal: balance, interest_rate: Number(a.rate) || 0, payment_amount: Number(a.payment_amount) || 0, frequency: a.frequency || 'monthly',
       next_payment_date: isDay(a.next_due) ? a.next_due : null,
-      loan_type: kind === 'bnpl' ? 'plan' : /mortgage/i.test(a.name) ? 'mortgage' : /\bloc\b|line of credit/i.test(a.name) ? 'line_of_credit' : 'loan',
+      loan_type: kind === 'bnpl' || kind === 'plan' ? 'plan' : /mortgage/i.test(a.name) ? 'mortgage' : /\bloc\b|line of credit/i.test(a.name) ? 'line_of_credit' : 'loan',
       ...(Number(a.credit_limit) > 0 ? { credit_limit: Number(a.credit_limit) } : {}),
       // Interest that is put off while a promotion lasts: nothing is charged if the balance is cleared by that day.
       ...(isDay(a.deferred_interest_until) ? { deferred_until: a.deferred_interest_until } : {}) });
     if (Number(a.limit_at_least) > 0) v.limit_at_least = Number(a.limit_at_least);
+    // A plan inside a card (instalments billed on the card's statement): tied to its card, which the file lists before it.
+    if (kind === 'plan' && a.on_card) {
+      const c = byKey.get(a.on_card);
+      if (!c || c.table !== 'credit_cards') { problems.push(`Plan left out (its card ${a.on_card} is not a card in the file): ${a.key}`); continue; }
+      v.on_card_id = c.id; v.connected_payment_source = null;
+    }
     if (table === 'investments') v.kind = investmentKind(a.name);
     const acct = { key: a.key, table, owes, id: v.id, name: v.name, day: a.balance_date, values: v };
     accounts.push(acct); byKey.set(a.key, acct);

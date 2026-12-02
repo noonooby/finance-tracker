@@ -2822,6 +2822,29 @@ test('an account whose balance the ledger keeps without lines (a plan, a lender 
   assert.equal(get().balance, 180);
 });
 
+test('plans inside a card come from the ledger tied to their card, and follow each newer reading even after an instalment was billed here', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('card-plans@test.local');
+  const line = { id: '1', date: '2026-11-20', account: 'mbna', description: 'AMAZON', amount: -500, currency: 'CAD', category: 'Shopping', transfer_id: null };
+  const card = { key: 'mbna', institution: 'MBNA', name: 'MBNA Mastercard 6274', kind: 'credit_card', currency: 'CAD', balance: -500, balance_date: '2026-11-27', closed: false };
+  const plan = (balance, day, next, extra = {}) => ({ key: 'mbna-plans-2027-09', institution: 'MBNA', name: 'MBNA plans ending Sep 2027', kind: 'plan', on_card: 'mbna', currency: 'CAD',
+    balance, balance_date: day, balance_source: 'MBNA plan list of 2026-11-27, one instalment billed per statement', payment_amount: 40, frequency: 'monthly', next_due: next, rate: 0, closed: false, ...extra });
+  const r = S.importHistory(uid, { accounts: [card, plan(400, '2026-11-27', '2026-12-04')], lines: [line] });
+  assert.ok(!(r.problems || []).some((x) => /plans/.test(x)), JSON.stringify(r.problems));
+  const loans = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'loans' AND user_id = ?").all(uid).map((x) => JSON.parse(x.data));
+  const cardRow = S.db.prepare("SELECT data FROM rows WHERE tbl = 'credit_cards' AND user_id = ?").all(uid).map((x) => JSON.parse(x.data))[0];
+  const p = () => loans().find((x) => x.external_key === 'mbna-plans-2027-09');
+  assert.deepEqual([p().on_card_id, p().loan_type, p().balance, p().payment_amount, p().next_payment_date], [cardRow.id, 'plan', 400, 40, '2026-12-04']);
+  // The app bills the instalment on its day (as loanPayments does): balance down, next date on.
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.balance', 360, '$.next_payment_date', '2027-01-04', '$.last_billed', '2026-12-04', '$.balance_as_of', '2026-12-05') WHERE tbl = 'loans' AND user_id = ? AND id = ?").run(uid, String(p().id));
+  // The ledger's next reading (after the Jan statement) still wins, with its next due date.
+  S.importHistory(uid, { accounts: [card, plan(320, '2027-01-04', '2027-02-04')], lines: [line] }, { replace: true, addNew: true });
+  assert.deepEqual([p().balance, p().next_payment_date, p().balance_as_of], [320, '2027-02-04', '2027-01-04']);
+  // A plan that is paid off is put away.
+  S.importHistory(uid, { accounts: [card, plan(0, '2027-09-04', null, { closed: true })], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(p().archived, true);
+});
+
 test('what the ledger notes about an account follows the file (a closed one: when and where the money went), unless you changed the note', async () => {
   const S = require(path.join(root, 'server', 'server.js'));
   const uid = S.userFor('account-notes@test.local');
