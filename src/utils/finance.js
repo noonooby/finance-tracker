@@ -9,6 +9,7 @@ export const STALE_DAYS = 35;
 export const PAYMENTS_PER_YEAR = { weekly: 52, biweekly: 26, accelerated_biweekly: 26, semimonthly: 24, monthly: 12, bimonthly: 6, quarterly: 4, yearly: 1 };
 
 const round2 = (n) => Math.round(n * 100) / 100;
+const cad = (n) => '$' + (Number(n) || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dayMs = 864e5;
 const parse = (d) => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -243,7 +244,14 @@ export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bill
       const onStatement = c.statement_due && String(c.statement_due).slice(0, 10) === d;
       const stated = onStatement && c.statement_balance != null && c.statement_balance !== '' ? Math.min(bal, Number(c.statement_balance) || 0) : null;
       const amount = mode === 'fixed' ? Math.min(bal, Number(c.autopay_fixed) || bal) : mode === 'minimum' ? min : stated != null ? stated : bal;
-      out.push({ date: d, name: c.name, amount: round2(amount), kind: 'card', cash: true, auto: !!c.connected_payment_source, from: c.connected_payment_source ? nameOf(c.connected_payment_source, c.connected_payment_source_id) : null,
+      // The ledger saw payments reach the card after this statement came out: what is left, and when and from where it was paid.
+      const st = onStatement && ['paid', 'part', 'none'].includes(c.statement_status) ? c.statement_status : null;
+      if (st) {
+        const paidOn = c.statement_paid_on ? ` on ${new Date(`${String(c.statement_paid_on).slice(0, 10)}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
+        const by = `paid ${cad(c.statement_paid)}${paidOn}${c.statement_paid_from ? ` from ${c.statement_paid_from}` : ''}`;
+        out.push({ date: d, name: c.name, amount: st === 'part' ? round2(Math.min(bal, Number(c.statement_left) || 0)) : 0, kind: 'card', cash: st === 'part', paid: st !== 'part',
+          auto: !!c.connected_payment_source, from: null, note: st === 'none' ? 'nothing owed on this statement' : st === 'part' ? `${by} · ${cad(c.statement_left)} left` : by });
+      } else out.push({ date: d, name: c.name, amount: round2(amount), kind: 'card', cash: true, auto: !!c.connected_payment_source, from: c.connected_payment_source ? nameOf(c.connected_payment_source, c.connected_payment_source_id) : null,
         note: late(d) ? 'past due' : stated != null && mode === 'statement' ? `statement balance · minimum ${round2(Math.min(min, stated))}` : onStatement && mode === 'statement' ? 'statement not out yet · this is the whole balance'
           : !c.connected_payment_source ? `minimum ${round2(min)}` : mode === 'minimum' ? 'autopay pays the minimum; interest applies on the rest' : null });
     }

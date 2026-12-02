@@ -176,10 +176,11 @@ export default function Dashboard() {
               <span className="flex-1 min-w-0">
                 <span className="block text-sm font-medium truncate">{x.name}</span>
                 <span className="block text-xs text-muted truncate">
-                  {x.kind === 'bill' ? `Bill${x.from ? ` · ${x.from}` : ''} · ${x.note}` : x.kind === 'promo_end' ? x.note : x.auto ? `Autopay from ${x.from}` : 'You pay'}{x.note && x.kind !== 'promo_end' && x.kind !== 'bill' ? ` · ${x.note}` : ''}
+                  {x.kind === 'card' && x.paid ? x.note.charAt(0).toUpperCase() + x.note.slice(1)
+                    : <>{x.kind === 'bill' ? `Bill${x.from ? ` · ${x.from}` : ''} · ${x.note}` : x.kind === 'promo_end' ? x.note : x.auto ? `Autopay from ${x.from}` : 'You pay'}{x.note && x.kind !== 'promo_end' && x.kind !== 'bill' ? ` · ${x.note}` : ''}</>}
                 </span>
               </span>
-              {x.amount != null && <span className="text-sm font-semibold tabular-nums">{formatCurrency(x.amount)}</span>}
+              {x.amount != null && !(x.kind === 'card' && x.paid) && <span className="text-sm font-semibold tabular-nums">{formatCurrency(x.amount)}</span>}
               {x.paid ? <Check size={14} className="text-positive" aria-label="Recorded" />
                 : x.kind !== 'promo_end' && (x.auto ? <Repeat size={14} className="text-muted" aria-label="Automatic" /> : <Hand size={14} className="text-warning" aria-label="You pay" />)}
             </Row>

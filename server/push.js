@@ -99,8 +99,12 @@ function dueFor(rows, today, soon) {
   for (const c of rows('credit_cards')) {
     if (c.is_gift_card || c.connected_payment_source || !(Number(c.balance) > 0)) continue;
     const d = coming(c.due_date, 'monthly');
+    // The ledger saw this statement paid (in full, or nothing was owed): no reminder. Part paid: what is left.
+    const st = c.statement_due && String(c.statement_due).slice(0, 10) === d ? c.statement_status : null;
+    if (st === 'paid' || st === 'none') continue;
     if (d === today || d === soon) out.push({ id: `card:${c.id}:${d}:${d === today ? 0 : 2}`, date: d, title: `${c.name} payment due ${when(d)}`,
-      body: `Balance ${money(c.balance)}${Number(c.minimum_payment) > 0 ? `, minimum ${money(c.minimum_payment)}` : ''}.`, url: '/cards' });
+      body: st === 'part' ? `${money(c.statement_left)} left of the ${money(c.statement_balance)} statement.`
+        : `Balance ${money(c.balance)}${Number(c.minimum_payment) > 0 ? `, minimum ${money(c.minimum_payment)}` : ''}.`, url: '/cards' });
   }
   for (const l of rows('loans')) {
     if (l.on_card_id || l.connected_payment_source || !(Number(l.balance) > 0)) continue;

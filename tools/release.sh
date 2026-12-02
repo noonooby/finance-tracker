@@ -6,7 +6,7 @@ git add -A . && git commit -qm "$1
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 git push -q origin HEAD:fix/money-logic HEAD:main || exit 1
-H=ubuntu@40.233.96.77; K=~/.ssh/oracle_vm
+H=ubuntu@40.233.96.77; K=~/.ssh/oracle_vm; [ -f $K ] || K=~/.ssh/oracle_admin   # the Mac has oracle_vm, the mini PC oracle_admin
 git archive HEAD | gzip > /tmp/finance.tgz && scp -q -i $K /tmp/finance.tgz $H:stack/finance.tgz || exit 1
 ssh -i $K $H 'cd ~/stack && S=$(date +%Y%m%d-%H%M%S) && for f in finance.db finance.db-wal finance.db-shm; do [ -f finance-data/$f ] && cp -p finance-data/$f env-backups/$f.release.$S; done
 rm -rf finance.new && mkdir finance.new && tar -xzf finance.tgz -C finance.new && cp finance/.env finance.new/ 2>/dev/null

@@ -2264,6 +2264,20 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   assert.equal(byKey(banks, 'chq-1').balance, 500);
   assert.equal(byKey(cards, 'visa-2').balance, 120.5);
   assert.equal(byKey(cards, 'visa-2').statement_balance, 80);
+  // The ledger says whether the card's statement is paid, how much, when and from where; a later file updates it for the same statement.
+  assert.equal(byKey(cards, 'visa-2').statement_status, undefined); // a file that says nothing about payments leaves it unknown
+  const paidFile = { accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], statement: { due: '2026-12-10', balance: 80, status: 'paid', paid: 100, left: 0, paid_on: '2026-11-23', paid_from: 'Ledger chequing 1111' } }] };
+  assert.equal(importHistory(uid, paidFile, { replace: true }).filled, 1);
+  const visaNow = byKey(await mine('credit_cards'), 'visa-2');
+  assert.deepEqual(['statement_status', 'statement_paid', 'statement_left', 'statement_paid_on', 'statement_paid_from'].map((k) => visaNow[k]), ['paid', 100, 0, '2026-11-23', 'Ledger chequing 1111']);
+  // Upcoming shows it as paid: nothing left to pay, and when and from where it was paid.
+  const upc = F.upcoming({ creditCards: [visaNow] }, new Date(2026, 11, 1)).find((x) => x.kind === 'card');
+  assert.deepEqual([upc.amount, upc.paid], [0, true]);
+  assert.match(upc.note, /paid \$100\.00 on Nov 23 from Ledger chequing 1111/);
+  // The next statement, sent without a word on payments: the old "paid" goes, so it is asked for again.
+  importHistory(uid, { accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], amount: 95, next: '2027-01-10' }] }, { replace: true });
+  const visaNext = byKey(await mine('credit_cards'), 'visa-2');
+  assert.deepEqual([visaNext.statement_due, visaNext.statement_balance, visaNext.statement_status, visaNext.statement_paid_on], ['2027-01-10', 95, null, null]);
   assert.equal(byKey(banks, 'old-sav').archived, true);
   assert.equal(byKey(loans, 'home-loan').loan_type, 'mortgage');
   assert.equal(byKey(loans, 'loc').balance, 1000);

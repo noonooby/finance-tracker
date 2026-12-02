@@ -800,6 +800,12 @@ function importHistory(uid, file, opts = {}) {
       if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null)) {
         for (const k of ['due_date', 'statement_due', 'statement_balance', 'minimum_payment', 'autopay']) if (a.values[k] != null && a.values[k] !== was[k]) add[k] = a.values[k];
       }
+      // Whether that statement is paid follows the ledger, for the statement the card is on now (or a newer one). A newer statement
+      // the ledger says nothing about clears what was known of the old one, so an old "paid" never silences a new due date.
+      const PAID_KEYS = ['statement_status', 'statement_paid', 'statement_left', 'statement_paid_on', 'statement_paid_from'];
+      if (a.table === 'credit_cards' && a.values.statement_status && String(a.values.statement_due || '') >= String(add.statement_due || was.statement_due || '')) {
+        for (const k of PAID_KEYS) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
+      } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }

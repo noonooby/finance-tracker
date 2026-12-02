@@ -991,3 +991,16 @@ test('typed: a sentence can add an account it names, match one you have, and sta
   await assert.rejects(() => say({ kind: 'record', lines: [], accounts: [{ balance: 5 }, null, 'x'] }, 'u2'), /could not be answered/);
   fs.unlinkSync(file);
 });
+
+// ---------- a card statement already paid (2026-12-02): the ledger sends each card's statement with whether it was paid ----------
+test('due: a card whose statement is paid is not reminded; part paid says what is left; an older paid statement does not silence a new one', () => {
+  const card = (id, more) => ({ id, name: `Card ${id}`, balance: 400, due_date: TODAY, statement_due: TODAY, statement_balance: 255.08, minimum_payment: 10, ...more });
+  const list = due({ credit_cards: [
+    card(1, { statement_status: 'paid', statement_paid: 300, statement_paid_on: '2026-11-19', statement_paid_from: 'WS Monies Chequing' }),
+    card(2, { statement_status: 'part', statement_paid: 55.08, statement_left: 200 }),
+    card(3, { statement_status: 'due' }),
+    card(4, { statement_status: 'paid', statement_due: '2026-10-21' }),
+  ] });
+  assert.deepEqual(list.map((x) => x.title), ['Card 2 payment due today', 'Card 3 payment due today', 'Card 4 payment due today']);
+  assert.match(list[0].body, /\$200\.00 left of the \$255\.08 statement/);
+});
