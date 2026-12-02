@@ -32,6 +32,8 @@ const TABLES = new Set(['snapshots', 'activities', 'alert_history', 'bank_accoun
   'category_rules',
   // bills that repeat (found in your history or added by you); browsers that get reminders
   'bills', 'push_subscriptions',
+  // what the ledger asks the person (its questions, with the answer once given)
+  'ledger_questions',
   // every picture read, kept with what was read from it; lines whose account is not known yet
   'scans', 'held_lines',
   // savings goals; credit scores you typed in, by bureau and day
@@ -784,6 +786,12 @@ function importHistory(uid, file, opts = {}) {
         if (!!a.values.paid_by_bills !== !!was.paid_by_bills) add.paid_by_bills = !!a.values.paid_by_bills;
       }
       if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
+      // A card's purchase rate from the ledger follows the ledger when it changes, unless the rate was typed here.
+      if (a.table === 'credit_cards' && Number(a.values.interest_rate) > 0) {
+        const mine = was.file_rate != null ? Number(was.interest_rate) !== Number(was.file_rate) : Number(was.interest_rate) > 0 && Number(was.interest_rate) !== Number(a.values.interest_rate) && was.source !== 'import';
+        if (!mine && Number(was.interest_rate) !== Number(a.values.interest_rate)) add.interest_rate = a.values.interest_rate;
+        if (!mine && Number(was.file_rate) !== Number(a.values.interest_rate)) add.file_rate = a.values.interest_rate;
+      }
       // An account whose balance the file keeps without lines (a plan's open instalments, a lender's schedule, a plan statement)
       // follows each newer reading of the file, with its source. A balance set here by hand since the file's last one stays.
       if (was.source === 'import' && a.values.balance_source && !was.archived && !(a.values.archived && !a.values.on_card_id)) {
@@ -829,6 +837,22 @@ function importHistory(uid, file, opts = {}) {
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }
+    // What the ledger asks: each question follows the file's wording and keeps the answer given here; one the file no longer
+    // asks has been taken in (or is settled) and goes.
+    if (Array.isArray(file.questions)) {
+      const asked = new Set();
+      for (const q of file.questions.slice(0, 200)) {
+        if (!q || !q.id || !q.title) continue;
+        const id = String(q.id).slice(0, 80); asked.add(id);
+        const v = { id, kind: String(q.kind || ''), title: String(q.title).slice(0, 200), text: String(q.text || '').slice(0, 600), money: Number(q.money) || 0,
+          options: (Array.isArray(q.options) ? q.options : []).map((o) => String(o).slice(0, 60)).slice(0, 8), free: q.free ? String(q.free).slice(0, 80) : null };
+        const was = selectRows(uid, { table: 'ledger_questions', filters: [['id', 'eq', id]], limit: 1 })[0];
+        if (!was) { insertRow(uid, 'ledger_questions', { ...v, answer: null, created_at: now() }); out.questions = (out.questions || 0) + 1; continue; }
+        const next = { ...was, ...v };
+        if (JSON.stringify(next) !== JSON.stringify(was)) db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(next), 'ledger_questions', id, uid);
+      }
+      for (const q of selectRows(uid, { table: 'ledger_questions' })) if (!asked.has(String(q.id))) db.prepare('DELETE FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').run('ledger_questions', String(q.id), uid);
+    }
     // A bill brought in earlier and not changed by the person since follows the file: its amount, day and note, or its end.
     const asBrought = (id) => { const b = selectRows(uid, { table: 'bills', filters: [['id', 'eq', id]], limit: 1 })[0]; return b && b.source === 'import' && (!b.updated_at || b.updated_at === b.created_at) ? b : null; };
     const keepBill = (b) => db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(b), 'bills', String(b.id), uid);
@@ -1003,7 +1027,10 @@ function exportData(uid, since) {
       source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null,
       user_set: t.user_set || null, edited_from: t.edited_from || null });
   }
-  return { as_of: now(), since: from || null, accounts, lines };
+  // the person's answers to the ledger's questions
+  const answers = selectRows(uid, { table: 'ledger_questions' }).filter((q) => q.answer != null && String(q.answer).trim())
+    .map((q) => ({ id: q.id, kind: q.kind, title: q.title, answer: String(q.answer).trim().slice(0, 300), answered_at: q.answered_at || null }));
+  return { as_of: now(), since: from || null, accounts, lines, answers };
 }
 
 // ---------- the ledger sends its file ----------
@@ -1731,4 +1758,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, keepCopies, importHistory, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, keepCopies, importHistory, exportData, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };

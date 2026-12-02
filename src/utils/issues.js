@@ -16,7 +16,7 @@ const nice = (d) => (d ? new Date(+d.slice(0, 4), +d.slice(5, 7) - 1, +d.slice(8
 // Where a figure came from, in a few words.
 const from = (picture, day, source) => `${picture ? 'from a picture' : source === 'you' ? 'typed in' : source === 'statement' ? 'from a statement' : 'recorded'}${day ? `, ${nice(day)}` : ''}`;
 
-export function issues({ checks = [], transactions = [], stale = [], snapshots = [], bankAccounts = [], creditCards = [], loans = [], investments = [], rooms = [], taxMissing = [], quiet = {}, today = '' } = {}) {
+export function issues({ checks = [], transactions = [], stale = [], snapshots = [], bankAccounts = [], creditCards = [], loans = [], investments = [], rooms = [], taxMissing = [], asks = [], quiet = {}, today = '' } = {}) {
   const out = [];
   const add = (x) => { if (quiet[x.id] !== x.sig) out.push(x); };
 
@@ -107,6 +107,17 @@ export function issues({ checks = [], transactions = [], stale = [], snapshots =
   for (const y of taxMissing) add({ id: `taxyear:${y}`, sig: 'none', kind: 'tax', ref: String(y), title: `No ${y} tax year on record`,
     text: 'The years before and after it are here, so what follows from them has a gap.',
     fixes: [{ do: 'go', label: 'Add a picture of the return or notice', to: '/screenshot' }, { do: 'go', label: 'Enter the year', to: '/tax' }, leave('There was no return that year')] });
+
+  // 5b. What the ledger asks (its questions come with each sync, most money first). An answer goes back to the ledger,
+  //     which applies it and stops asking; until then the question shows the answer given.
+  for (const q of [...asks].sort((x, y) => (Number(y.money) || 0) - (Number(x.money) || 0))) {
+    const answered = q.answer != null && String(q.answer).trim() !== '';
+    add({ id: `ledger:${q.id}`, sig: answered ? `answered:${q.answer}` : 'open', kind: 'ledger', ref: String(q.id), title: q.title,
+      text: answered ? `${q.text} You answered "${q.answer}"; the ledger takes it in on its next run.` : q.text,
+      fixes: answered ? [{ do: 'answer', label: 'Change the answer', q: q.id, input: 'text', ask: q.free || 'Your answer', max: 200, suggest: q.options || [] }, leave()]
+        : [...(q.options || []).map((o) => ({ do: 'answer', label: o, q: q.id, value: o })),
+          ...(q.free ? [{ do: 'answer', label: 'Something else', q: q.id, input: 'text', ask: q.free, max: 200 }] : []), leave('Not now')] });
+  }
 
   // 6. What is not known yet about an account, one entry per account. Each missing thing can be typed in place or
   //    filled by a picture that shows it. Only things that change what the app works out are asked for.

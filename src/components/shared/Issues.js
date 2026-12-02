@@ -18,22 +18,23 @@ import { bankTyped } from '../../utils/accounts';
 // that work in place. utils/issues.js decides what is listed; this file draws it and carries the fixes out.
 
 // What the list needs beyond the accounts, loaded once and shared by every place that shows a block.
-let state = { checks: [], snaps: [], quiet: {}, stated: {}, years: [], facts: taxFactsNow(), ready: false };
+let state = { checks: [], snaps: [], asks: [], quiet: {}, stated: {}, years: [], facts: taxFactsNow(), ready: false };
 let loading = null;
 const subs = new Set();
 const set = (next) => { state = { ...state, ...next }; subs.forEach((f) => f()); };
 function refresh() {
   if (loading) return loading;
   loading = (async () => {
-    const [checks, settings, years, facts, snaps] = await Promise.all([
+    const [checks, settings, years, facts, snaps, asks] = await Promise.all([
       api('/api/checks', null, 'GET').catch(() => state.checks),
       server.from('settings').select('*').then((r) => r.data || []).catch(() => null),
       server.from('tax_years').select('*').then((r) => r.data || []).catch(() => state.years),
       loadTaxFacts(),
       server.from('snapshots').select('*').then((r) => r.data || []).catch(() => state.snaps),
+      server.from('ledger_questions').select('*').then((r) => r.data || []).catch(() => state.asks),
     ]);
     const get = (k) => (settings ? ((settings.find((r) => r.key === k) || {}).value || {}) : null);
-    set({ checks: checks || [], snaps, years, facts, quiet: get('quiet') || state.quiet, stated: get('tax_room') || state.stated, ready: true });
+    set({ checks: checks || [], snaps, years, facts, quiet: get('quiet') || state.quiet, stated: get('tax_room') || state.stated, asks: asks || [], ready: true });
   })().finally(() => { loading = null; });
   return loading;
 }
@@ -62,6 +63,7 @@ function useIssues() {
       stale: p.stale.map((x) => ({ ...x, signed: stored(x, d) })),
       rooms: s.facts ? roomsOf({ stated: s.stated, investments: d.investments, transactions: d.transactions, facts: s.facts, today }) : [],
       taxMissing: next.missing,
+      asks: s.asks,
     });
   }, [d, s, today, dataLoading]);
 
@@ -104,6 +106,12 @@ function useIssues() {
       }
       const sent = (h) => ({ symbol: h.symbol || h.shown, symbol_set: !!h.symbol, shown: h.shown, name: h.name, units: h.units, price: h.price, currency: h.currency, value: h.value });
       await api('/api/holdings', { id: inv.id, holdings: held.map((h, j) => (j === fix.index ? { ...sent(h), symbol: q.symbol, symbol_set: true, shown: h.shown || q.symbol, name: h.name || q.name, value: null } : sent(h))) });
+    }
+    else if (fix.do === 'answer') {
+      const v = String(fix.value != null ? fix.value : value || '').replace(/\s+/g, ' ').trim().slice(0, 200);
+      if (!v) throw new Error('Type your answer.');
+      const { error } = await server.from('ledger_questions').update({ answer: v, answered_at: new Date().toISOString() }).eq('id', fix.q);
+      if (error) throw new Error(error.message);
     }
     else if (fix.do === 'set') {
       const { error } = await server.from(fix.table).update(fix.values).eq('id', fix.id);
@@ -167,7 +175,7 @@ function IssueBlock({ issue, run, done, compact }) {
     } catch (e) { showToast.error(e.message); } finally { setBusy(false); }
   };
   const pick = (fix) => {
-    if (fix.do === 'amount' || fix.do === 'ticker' || fix.do === 'field') { setChoices([]); setValue(fix.start != null ? String(fix.start) : ''); setAsk(ask === fix ? null : fix); } else go(fix);
+    if (fix.do === 'amount' || fix.do === 'ticker' || fix.do === 'field' || (fix.do === 'answer' && fix.input)) { setChoices([]); setValue(fix.start != null ? String(fix.start) : ''); setAsk(ask === fix ? null : fix); } else go(fix);
   };
   const main = issue.fixes.filter((f) => f.do !== 'leave' && f.do !== 'dismiss');
   const quiet = issue.fixes.filter((f) => f.do === 'leave' || f.do === 'dismiss');
@@ -193,7 +201,7 @@ function IssueBlock({ issue, run, done, compact }) {
                     <form className="pt-2.5 space-y-2" onSubmit={(e) => { e.preventDefault(); go(ask, value); }}>
                       <label className="block text-xs text-muted">{ask.ask}
                         <input className="mt-1 field" autoFocus value={value} onChange={(e) => setValue(e.target.value)}
-                          {...(ask.input === 'date' ? { type: 'date' } : ask.input === 'text' ? { type: 'text', maxLength: 60, autoCapitalize: 'words', autoCorrect: 'off', enterKeyHint: 'done', placeholder: ask.suggest ? 'Type the name, or tap one below' : undefined } : ask.do === 'amount' || ask.do === 'field' ? { type: 'number', step: '0.01', inputMode: 'decimal' } : { autoCapitalize: 'characters' })} />
+                          {...(ask.input === 'date' ? { type: 'date' } : ask.input === 'text' ? { type: 'text', maxLength: ask.max || 60, autoCapitalize: 'words', autoCorrect: 'off', enterKeyHint: 'done', placeholder: ask.suggest ? 'Type the name, or tap one below' : undefined } : ask.do === 'amount' || ask.do === 'field' ? { type: 'number', step: '0.01', inputMode: 'decimal' } : { autoCapitalize: 'characters' })} />
                       </label>
                       {ask.suggest && ask.suggest.length > 0 && (
                         <div className="flex flex-wrap gap-1.5" role="group" aria-label="Common answers">

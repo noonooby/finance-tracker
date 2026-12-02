@@ -2845,6 +2845,43 @@ test('plans inside a card come from the ledger tied to their card, and follow ea
   assert.equal(p().archived, true);
 });
 
+test('a card\'s purchase rate comes from the ledger and follows a newer one; a rate typed here stays', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('card-rate@test.local');
+  const line = { id: '1', date: '2026-11-20', account: 'pc', description: 'SHOPPERS', amount: -20, currency: 'CAD', category: 'Health', transfer_id: null };
+  const card = (rate) => ({ key: 'pc', institution: 'PC Financial', name: 'PC Mastercard 3189', kind: 'credit_card', currency: 'CAD', balance: -20, balance_date: '2026-11-27', closed: false, rate });
+  S.importHistory(uid, { accounts: [card(21.99)], lines: [line] });
+  const get = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'credit_cards' AND user_id = ?").all(uid).map((x) => JSON.parse(x.data))[0];
+  assert.equal(get().interest_rate, 21.99);
+  S.importHistory(uid, { accounts: [card(22.99)], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().interest_rate, 22.99);
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.interest_rate', 19.99) WHERE tbl = 'credit_cards' AND user_id = ?").run(uid);
+  S.importHistory(uid, { accounts: [card(23.99)], lines: [line] }, { replace: true, addNew: true });
+  assert.equal(get().interest_rate, 19.99);
+});
+
+test('questions from the ledger come in with the file, keep your answer, go back out in the export, and leave once the ledger stops asking', async () => {
+  const S = require(path.join(root, 'server', 'server.js'));
+  const uid = S.userFor('ledger-questions@test.local');
+  const line = { id: '1', date: '2026-11-20', account: 'chq', description: 'PAYROLL', amount: 100, currency: 'CAD', category: 'Income: Payroll', transfer_id: null };
+  const chq = { key: 'chq', institution: 'Bank', name: 'Chequing', kind: 'chequing', currency: 'CAD', balance: 100, balance_date: '2026-11-27', closed: false };
+  const q1 = { id: 'refund:3405', kind: 'refund', title: 'Did Amazon refund $112.99 for the Nanoleaf return?', text: 'Returned Oct 17; no refund seen.', money: 112.99, options: ['Refund received', 'I kept the item', 'Still waiting'] };
+  const q2 = { id: 'row:99', kind: 'category', title: 'What was $40.00 at SQ *CAFE on Nov 3?', text: 'Not yet filed.', money: 40, options: ['Restaurants & delivery', 'Groceries'], free: 'Or type the category' };
+  S.importHistory(uid, { accounts: [chq], lines: [line], questions: [q1, q2] });
+  const qs = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'ledger_questions' AND user_id = ?").all(uid).map((x) => JSON.parse(x.data));
+  assert.deepEqual(qs().map((q) => q.id).sort(), ['refund:3405', 'row:99']);
+  S.db.prepare("UPDATE rows SET data = json_set(data, '$.answer', 'I kept the item', '$.answered_at', '2026-12-03T10:00:00Z') WHERE tbl = 'ledger_questions' AND user_id = ? AND id = ?").run(uid, 'refund:3405');
+  // The next file still asks both (the ledger has not read the answer yet): the answer stays; the wording follows the file.
+  S.importHistory(uid, { accounts: [chq], lines: [line], questions: [{ ...q1, text: 'Returned Oct 17; 47 days, no refund seen.' }, q2] }, { replace: true, addNew: true });
+  const a1 = qs().find((q) => q.id === 'refund:3405');
+  assert.deepEqual([a1.answer, a1.text], ['I kept the item', 'Returned Oct 17; 47 days, no refund seen.']);
+  const ex = S.exportData(uid);
+  assert.deepEqual(ex.answers.map((a) => [a.id, a.answer]), [['refund:3405', 'I kept the item']]);
+  // The ledger took the answer and stops asking; the unanswered question it no longer asks goes too.
+  S.importHistory(uid, { accounts: [chq], lines: [line], questions: [] }, { replace: true, addNew: true });
+  assert.deepEqual(qs().map((q) => q.id), []);
+});
+
 test('what the ledger notes about an account follows the file (a closed one: when and where the money went), unless you changed the note', async () => {
   const S = require(path.join(root, 'server', 'server.js'));
   const uid = S.userFor('account-notes@test.local');

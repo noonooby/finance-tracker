@@ -67,7 +67,8 @@ function plan(file, uid, known) {
       // Where the file got a balance it keeps without lines (a plan's open instalments, a lender's schedule).
       ...(a.balance_source ? { balance_source: String(a.balance_source).slice(0, 200) } : {}) };
     if (table === 'bank_accounts') v.account_type = kind === 'savings' ? 'savings' : kind === 'cash' ? 'cash' : 'checking';
-    if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null });
+    if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null,
+      ...(Number(a.rate) > 0 ? { interest_rate: Number(a.rate), file_rate: Number(a.rate) } : {}) });
     if (table === 'loans') Object.assign(v, { principal: balance, interest_rate: Number(a.rate) || 0, payment_amount: Number(a.payment_amount) || 0, frequency: a.frequency || 'monthly',
       next_payment_date: isDay(a.next_due) ? a.next_due : null,
       loan_type: kind === 'bnpl' || kind === 'plan' ? 'plan' : /mortgage/i.test(a.name) ? 'mortgage' : /\bloc\b|line of credit/i.test(a.name) ? 'line_of_credit' : 'loan',
