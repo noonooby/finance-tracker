@@ -797,13 +797,16 @@ function importHistory(uid, file, opts = {}) {
       } else if (was.source === 'import' && a.values.notes && was.file_notes == null && was.notes === a.values.notes) add.file_notes = a.values.notes;
       if (was.source === 'import' && was.archived && a.values.archived && a.values.balance_as_of && was.balance_as_of !== a.values.balance_as_of) add.balance_as_of = a.values.balance_as_of;
       // A statement the file has read (its amount, due day and minimum) replaces an older or unread one on the card.
-      if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null)) {
+      // The ledger corrects a statement it set itself, back as well as forward; a newer due date read from the person's picture
+      // (due_date moved past the ledger's statement_due) is only replaced by a statement at least as new.
+      const ledgerOwn = was.statement_due && (!was.due_date || String(was.due_date).slice(0, 10) === String(was.statement_due).slice(0, 10));
+      if (a.table === 'credit_cards' && a.values.statement_due && a.values.statement_balance != null && (!was.statement_due || a.values.statement_due > was.statement_due || was.statement_balance == null || (ledgerOwn && a.values.statement_due !== was.statement_due))) {
         for (const k of ['due_date', 'statement_due', 'statement_balance', 'minimum_payment', 'autopay']) if (a.values[k] != null && a.values[k] !== was[k]) add[k] = a.values[k];
       }
       // Whether that statement is paid follows the ledger, for the statement the card is on now (or a newer one). A newer statement
       // the ledger says nothing about clears what was known of the old one, so an old "paid" never silences a new due date.
       const PAID_KEYS = ['statement_status', 'statement_paid', 'statement_left', 'statement_paid_on', 'statement_paid_from'];
-      if (a.table === 'credit_cards' && a.values.statement_status && String(a.values.statement_due || '') >= String(add.statement_due || was.statement_due || '')) {
+      if (a.table === 'credit_cards' && a.values.statement_status && String(a.values.statement_due || '') === String(add.statement_due || was.statement_due || '')) {
         for (const k of PAID_KEYS) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;

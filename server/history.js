@@ -225,9 +225,14 @@ function plan(file, uid, known) {
       if (!card) { problems.push(`Schedule ${s.id}: no card matches it`); continue; }
       const known = s.amount_kind === 'statement' && s.amount != null && s.conf !== 'estimate';
       // Whether that statement is paid, as the ledger saw it (payments that reached the card after the statement came out).
-      const st = s.statement && s.statement.due === s.next && ['paid', 'part', 'due', 'none'].includes(s.statement.status) ? s.statement : null;
-      Object.assign(card.values, { due_date: s.next, ...(Number(s.minimum) > 0 ? { minimum_payment: Number(s.minimum) } : {}), ...(s.autopay != null ? { autopay: !!s.autopay } : {}),
-        statement_due: s.next, statement_balance: known ? amount : null,
+      // A statement the ledger sends is the card's statement as it stands, with its own due date, amount and minimum (the next due
+      // date may be one whose statement is not out yet).
+      const st = s.statement && isDay(s.statement.due) && ['paid', 'part', 'due', 'none'].includes(s.statement.status) ? s.statement : null;
+      const due = st ? s.statement.due : s.next;
+      const bal = st && s.statement.balance != null && Number.isFinite(Number(s.statement.balance)) ? cents(s.statement.balance) / 100 : known ? amount : null;
+      const min = st && Number(s.statement.minimum) > 0 ? Number(s.statement.minimum) : Number(s.minimum) > 0 ? Number(s.minimum) : null;
+      Object.assign(card.values, { due_date: due, ...(min ? { minimum_payment: min } : {}), ...(s.autopay != null ? { autopay: !!s.autopay } : {}),
+        statement_due: due, statement_balance: bal,
         ...(st ? { statement_status: st.status, statement_paid: cents(st.paid) / 100, statement_left: cents(st.left) / 100, statement_paid_on: isDay(st.paid_on) ? st.paid_on : null,
           statement_paid_from: st.paid_from ? String(st.paid_from).slice(0, 60) : null } : {}) });
       continue;

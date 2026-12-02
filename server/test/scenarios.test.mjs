@@ -2278,6 +2278,17 @@ test('history from a ledger: balances are the stated ones, pairs become one line
   importHistory(uid, { accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], amount: 95, next: '2027-01-10' }] }, { replace: true });
   const visaNext = byKey(await mine('credit_cards'), 'visa-2');
   assert.deepEqual([visaNext.statement_due, visaNext.statement_balance, visaNext.statement_status, visaNext.statement_paid_on], ['2027-01-10', 95, null, null]);
+  // The ledger learned that next date too early, before it read the statement: the card's statement is the one sent with it (its own due
+  // date, amount and status), and the ledger corrects a date it set itself, back as well as forward.
+  const stFile = (st, next) => ({ accounts: fix.accounts, lines: [], schedules: [{ ...file.schedules[0], amount: 431.38, next, statement: st }] });
+  importHistory(uid, stFile({ date: '2026-11-04', due: '2026-11-25', balance: 431.38, minimum: 431.38, status: 'paid', paid: 431.38, left: 0, paid_on: '2026-11-25', paid_from: 'Ledger chequing 1111' }, '2026-12-25'), { replace: true });
+  const visaBack = byKey(await mine('credit_cards'), 'visa-2');
+  assert.deepEqual([visaBack.statement_due, visaBack.due_date, visaBack.statement_balance, visaBack.statement_status, visaBack.minimum_payment], ['2026-11-25', '2026-11-25', 431.38, 'paid', 431.38]);
+  // A newer due date read from the person's picture is theirs: an older statement from the ledger does not undo it.
+  require(path.join(root, 'server', 'server.js')).db.prepare("UPDATE rows SET data = json_set(data, '$.due_date', '2026-12-25', '$.statement_balance', 500) WHERE tbl = 'credit_cards' AND id = ?").run(visaBack.id);
+  importHistory(uid, stFile({ date: '2026-11-04', due: '2026-11-25', balance: 431.38, minimum: 431.38, status: 'paid', paid: 431.38, left: 0 }, '2026-12-25'), { replace: true });
+  const visaPic = byKey(await mine('credit_cards'), 'visa-2');
+  assert.deepEqual([visaPic.due_date, visaPic.statement_balance], ['2026-12-25', 500]);
   assert.equal(byKey(banks, 'old-sav').archived, true);
   assert.equal(byKey(loans, 'home-loan').loan_type, 'mortgage');
   assert.equal(byKey(loans, 'loc').balance, 1000);
