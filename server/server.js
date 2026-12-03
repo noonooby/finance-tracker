@@ -915,6 +915,63 @@ function importHistory(uid, file, opts = {}) {
       }
       if (changed) { if (row) updateRows(uid, 'settings', [['id', 'eq', row.id]], { value }); else insertRow(uid, 'settings', { key: 'tax_room', value }); }
     }
+    // What each investment account holds, from the ledger: it replaces a list only when the owner's own list (typed in or read from a
+    // picture) is older than the ledger's day. The account's value follows the list.
+    if (Array.isArray(file.holdings) && isDay(file.holdings_as_of)) {
+      const byKey = new Map();
+      for (const h of file.holdings.slice(0, 2000)) {
+        if (!h || !h.account || !Number.isFinite(Number(h.units))) continue;
+        if (!byKey.has(String(h.account))) byKey.set(String(h.account), []);
+        byKey.get(String(h.account)).push(h);
+      }
+      for (const r of selectRows(uid, { table: 'investments' })) {
+        const list = byKey.get(String(r.external_key || ''));
+        if (!list) continue;
+        const had = Array.isArray(r.holdings) && r.holdings.length;
+        const mine = had && r.holdings_source !== 'ledger' && String(r.holdings_as_of || '').slice(0, 10) >= file.holdings_as_of;
+        if (mine) continue;
+        const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
+        const mapped = list.slice(0, 200).map((h) => ({ shown: String(h.symbol || h.name || '').slice(0, 40), symbol: h.symbol ? String(h.symbol).slice(0, 20) : null, name: String(h.name || h.symbol || '').slice(0, 120),
+          units: Number(h.units), price: Number.isFinite(Number(h.price)) ? Number(h.price) : null, currency: /^[A-Z]{3}$/.test(h.currency) ? h.currency : null,
+          value: money(h.value_cad), cost: h.cost_cad == null ? null : money(h.cost_cad), at: h.price_time || null, live: false, stale: !!h.stale, source: 'ledger' }));
+        const balance = money(mapped.reduce((t, h) => t + h.value, 0) + (Number(r.cash) || 0));
+        if (JSON.stringify(r.holdings) === JSON.stringify(mapped) && r.holdings_source === 'ledger' && r.holdings_as_of === file.holdings_as_of) continue;
+        stamp(uid, 'investments', { ...r, holdings: mapped, holdings_source: 'ledger', holdings_as_of: file.holdings_as_of, balance }, 'balance', file.holdings_as_of);
+        out.holdings = (out.holdings || 0) + 1;
+      }
+    }
+    // Tax years from the ledger (2021 on): a field the owner entered stays; a field the ledger filled follows the ledger.
+    // ledger_fields names what the ledger set on a row.
+    if (Array.isArray(file.tax_years)) {
+      const MAP = { total_income: 'total_income', employment: 'employment_income', taxable: 'taxable_income', refund: 'refund', rrsp_ded: 'rrsp_deducted',
+        status: 'filing_status', employer: 'employer', tax_payable: 'tax_payable', tax_deducted: 'tax_deducted', fhsa_ded: 'fhsa_deducted', rpp: 'rpp', rent_paid: 'rent_paid', notes: 'notes' };
+      for (const e of file.tax_years.slice(0, 30)) {
+        const year = Number(e && e.year);
+        if (!Number.isInteger(year) || year < 2000 || year > 2100) continue;
+        const vals = {};
+        for (const [from, to] of Object.entries(MAP)) {
+          const v = e[from];
+          if (v == null || v === '') continue;
+          vals[to] = typeof v === 'number' ? (Number.isFinite(v) ? Math.round(v * 100) / 100 : undefined) : String(v).slice(0, 600);
+          if (vals[to] === undefined) delete vals[to];
+        }
+        if (e.investments && typeof e.investments === 'object') {
+          const inv = {};
+          for (const k of ['gains', 'losses', 'denied', 'dividends', 'withheld', 'net', 'taxable', 'loss_left']) if (Number.isFinite(Number(e.investments[k])) && e.investments[k] != null) inv[k] = Math.round(Number(e.investments[k]) * 100) / 100;
+          vals.investments = inv;
+        }
+        const row = selectRows(uid, { table: 'tax_years', filters: [['year', 'eq', year]], limit: 1 })[0] || selectRows(uid, { table: 'tax_years' }).find((x) => Number(x.year) === year);
+        if (!row) { insertRow(uid, 'tax_years', { year, ...vals, source: 'ledger', ledger_fields: Object.keys(vals), created_at: now() }); out.tax_years = (out.tax_years || 0) + 1; continue; }
+        const mineFields = new Set(Array.isArray(row.ledger_fields) ? row.ledger_fields : (row.source === 'ledger' ? Object.keys(vals) : []));
+        const add = {};
+        for (const [k, v] of Object.entries(vals)) {
+          const empty = row[k] == null || row[k] === '';
+          if ((empty || mineFields.has(k)) && JSON.stringify(row[k]) !== JSON.stringify(v)) add[k] = v;
+        }
+        const lf = [...new Set([...(Array.isArray(row.ledger_fields) ? row.ledger_fields : []), ...Object.keys(add)])];
+        if (Object.keys(add).length) { updateRows(uid, 'tax_years', [['id', 'eq', row.id]], { ...add, ledger_fields: lf }); out.tax_years = (out.tax_years || 0) + 1; }
+      }
+    }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }
     // What the ledger asks: each question follows the file's wording and keeps the answer given here; one the file no longer
     // asks has been taken in (or is settled) and goes.
@@ -1331,7 +1388,7 @@ async function setHoldings(uid, b) {
   const saved = tx(() => {
     const fresh = one();
     if (!fresh) fail(404, 'That account is not in the app.');
-    const n = { ...fresh, holdings: w.holdings, cash: next.cash, priced_at: now(), updated_at: now() };
+    const n = { ...fresh, holdings: w.holdings, cash: next.cash, priced_at: now(), updated_at: now(), holdings_source: 'owner', holdings_as_of: today() };
     // With nothing left in it the account keeps the value it had; otherwise its value is what it holds.
     if (w.holdings.length || next.cash) n.balance = w.balance;
     return stamp(uid, 'investments', n, 'balance', today());
