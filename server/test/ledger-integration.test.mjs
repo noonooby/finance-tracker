@@ -26,13 +26,20 @@ test('push check: balances the import refuses on purpose do not fail the check, 
   const line = { id: 'a1', date: '2026-11-20', account: 'lc-chq', description: 'SHOP', amount: -10, currency: 'CAD', category: 'Groceries' };
   const b1 = { accounts: acc(100, '2026-11-25'), lines: [line] };
   assert.equal(push(uid, b1).check.ok, true);
-  // a newer statement balance for an account that has lines: the import keeps the app's balance
+  // a newer balance for an account that has lines and nothing changed here: the import follows it and the check settles
   const b2 = { accounts: acc(150, '2026-12-01'), lines: [line] };
   const r1 = push(uid, b2), r2 = push(uid, b2);
   assert.equal(r1.check.ok, true, JSON.stringify(r1.check.differences));
   assert.equal(r2.check.ok, true);
   assert.equal(r2.sent, 0);
-  assert.ok(r2.check.behind && r2.check.behind.length === 1);
+  assert.ok(!r2.check.behind || r2.check.behind.length === 0, JSON.stringify(r2.check.behind));
+  // a balance set here by hand after that stays, and the file's newer one is only "behind"
+  const row = S.db.prepare("SELECT id, data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((r) => ({ id: r.id, d: JSON.parse(r.data) })).find((x) => x.d.external_key === 'lc-chq');
+  S.db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ?').run(JSON.stringify({ ...row.d, balance: 333, balance_as_of: '2026-12-02' }), 'bank_accounts', row.id);
+  const r3 = push(uid, { accounts: acc(170, '2026-12-03'), lines: [line] });
+  assert.equal(r3.check.ok, true);
+  const after = JSON.parse(S.db.prepare('SELECT data FROM rows WHERE tbl = ? AND id = ?').get('bank_accounts', row.id).data);
+  assert.equal(Number(after.balance), 333);
   // an older file balance for a balance-only account is also not a difference
   const bo = (bal, day) => ({ accounts: [{ key: 'lc-plan', institution: 'B', name: 'Plan', kind: 'loan', currency: 'CAD', balance: bal, balance_date: day, balance_source: 'Plan statement' }], lines: [line] });
   push(uid, bo(500, '2026-12-01'));

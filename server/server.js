@@ -858,6 +858,19 @@ function importHistory(uid, file, opts = {}) {
         }
         if (a.values.balance_source !== was.balance_source && !byHand && newer) add.balance_source = a.values.balance_source;
       }
+      // An account the file keeps with lines follows the file's balance on a newer day: the daily bank files bring its new lines,
+      // which the file's balance already holds. It stays as it is here when it was changed here since its last balance from the file
+      // (a balance set by hand, or a line entered here after that day), so nothing entered here is lost.
+      if (was.source === 'import' && !a.values.balance_source && !was.archived && !a.values.archived && !was.on_card_id && a.values.balance != null
+        && isDay(a.values.balance_as_of) && a.values.balance_as_of > (was.balance_as_of || '') && a.values.balance_as_of > (was.snapshot_date || '')) {
+        const setHere = was.file_balance != null ? Math.round(Number(was.balance) * 100) !== Math.round(Number(was.file_balance) * 100) || was.balance_as_of !== was.file_balance_as_of
+          : !!(was.balance_as_of && was.snapshot_date && was.balance_as_of !== was.snapshot_date);
+        const since = was.snapshot_date || was.balance_as_of || '';
+        const ownLine = !setHere && selectRows(uid, { table: 'transactions' }).some((t) => t.source !== 'import' && t.status !== 'undone' && String(t.date || '').slice(0, 10) > since
+          && [t.payment_method_id, t.card_id, t.from_account_id, t.to_account_id, t.account_id, t.loan_id].map(String).includes(String(was.id)));
+        if (!setHere && !ownLine) Object.assign(add, { balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.balance_as_of,
+          file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of });
+      }
       // An account from the file that the file now says is closed (its money moved elsewhere) is put away here too, at its last
       // balance and date, so it stops counting and stops being asked about. Opening it again stays yours.
       if (was.source === 'import' && a.values.archived && !was.archived && !was.closed_by_file) {

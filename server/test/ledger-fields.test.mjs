@@ -86,3 +86,18 @@ test('ledger: a bill already here becomes planned when the file marks it so', ()
   const b = S.db.prepare("SELECT data FROM rows WHERE tbl = 'bills' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.name === 'Flexiti two');
   assert.equal(b.planned, true);
 });
+test('ledger: an account with lines follows a newer balance day from the file, unless a line was entered here after its balance', () => {
+  const uid = S.userFor('lined-newer@test.local');
+  const acct = (balance, day) => ({ key: 'ln-chq', institution: 'Bank', name: 'Lined chequing', kind: 'chequing', currency: 'CAD', balance, balance_date: day });
+  const l1 = { id: 'ln1', date: '2026-11-20', account: 'ln-chq', description: 'SHOP', amount: -10, currency: 'CAD', category: 'Groceries' };
+  const l2 = { id: 'ln2', date: '2026-11-30', account: 'ln-chq', description: 'SHOP 2', amount: -5, currency: 'CAD', category: 'Groceries' };
+  S.importHistory(uid, { accounts: [acct(100, '2026-11-27')], lines: [l1] });
+  S.importHistory(uid, { accounts: [acct(95, '2026-12-01')], lines: [l1, l2] }, { replace: true, addNew: true });
+  const get = () => S.db.prepare("SELECT data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'ln-chq');
+  assert.equal(Number(get().balance), 95);
+  assert.equal(get().balance_as_of, '2026-12-01');
+  // a purchase entered here after that day: the next newer file balance does not overwrite it
+  S.insertRow(uid, 'transactions', { type: 'expense', amount: 7, date: '2026-12-02', description: 'typed here', payment_method: 'bank_account', payment_method_id: get().id, status: 'active' });
+  S.importHistory(uid, { accounts: [acct(80, '2026-12-03')], lines: [l1, l2] }, { replace: true, addNew: true });
+  assert.equal(Number(get().balance), 95);
+});

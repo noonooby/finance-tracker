@@ -2812,10 +2812,11 @@ test('an account whose balance the ledger keeps without lines (a plan, a lender 
   // An older reading never replaces a newer one.
   S.importHistory(uid, { accounts: [chq, plan(250, '2026-11-01')], lines: [line] }, { replace: true, addNew: true });
   assert.equal(get().balance, 202.22);
-  // An account with lines keeps its balance from its lines, not from the file's figure.
+  // An account with lines follows the file's balance on a newer day too (the lines brought in do not move it here), while
+  // nothing was changed here since its last balance from the file.
   S.importHistory(uid, { accounts: [{ ...chq, balance: 999, balance_date: '2026-12-01' }, plan(202.22, '2026-11-30')], lines: [line] }, { replace: true, addNew: true });
   const c = S.db.prepare("SELECT data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.external_key === 'chq');
-  assert.equal(c.balance, 100);
+  assert.equal(c.balance, 999);
   // A balance set here by hand stays until you change it again.
   S.db.prepare("UPDATE rows SET data = json_set(data, '$.balance', 180, '$.balance_as_of', '2026-12-01') WHERE tbl = 'loans' AND user_id = ? AND id = ?").run(uid, String(get().id));
   S.importHistory(uid, { accounts: [chq, plan(150, '2026-12-02')], lines: [line] }, { replace: true, addNew: true });
