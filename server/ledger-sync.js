@@ -84,7 +84,7 @@ function differing(d, live, R = rulesNow()) {
   return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], refund_days_done: true, ...(d.later_lines ? { later_lines: d.later_lines } : {}),
     // what the ledger asks the person goes through whole on every sync
     ...(Array.isArray(d.questions) ? { questions: d.questions } : {}), ...(Array.isArray(d.room) ? { room: d.room } : {}),
-    ...(Array.isArray(d.holdings) ? { holdings: d.holdings, holdings_as_of: d.holdings_as_of } : {}), ...(Array.isArray(d.tax_years) ? { tax_years: d.tax_years } : {}) };
+    ...(Array.isArray(d.holdings) ? { holdings: d.holdings, holdings_as_of: d.holdings_as_of } : {}), ...(Array.isArray(d.tax_years) ? { tax_years: d.tax_years } : {}), ...(Array.isArray(d.facts) ? { facts: d.facts } : {}) };
 }
 
 module.exports = { differing };

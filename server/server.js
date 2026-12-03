@@ -947,7 +947,8 @@ function importHistory(uid, file, opts = {}) {
     if (Array.isArray(file.tax_years)) {
       const MAP = { total_income: 'total_income', employment: 'employment_income', taxable: 'taxable_income', refund: 'refund', rrsp_ded: 'rrsp_deducted',
         status: 'filing_status', employer: 'employer', tax_payable: 'tax_payable', tax_deducted: 'tax_deducted', fhsa_ded: 'fhsa_deducted', rpp: 'rpp', rent_paid: 'rent_paid', notes: 'notes',
-        rrsp_deduction_claimed: 'rrsp_deducted', balance_owing: 'balance_owing', next_year_rrsp_limit: 'rrsp_limit_next', unused_rrsp_contributions: 'unused_rrsp', net_income: 'net_income', pension_adjustment: 'pension_adjustment' };
+        rrsp_deduction_claimed: 'rrsp_deducted', balance_owing: 'balance_owing', next_year_rrsp_limit: 'rrsp_limit_next', unused_rrsp_contributions: 'unused_rrsp', net_income: 'net_income', pension_adjustment: 'pension_adjustment',
+        tuition_carried_forward: 'tuition_carry', rpp_deduction: 'rpp_deduction' };
       for (const e of file.tax_years.slice(0, 30)) {
         const year = Number(e && e.year);
         if (!Number.isInteger(year) || year < 2000 || year > 2100) continue;
@@ -973,6 +974,62 @@ function importHistory(uid, file, opts = {}) {
         }
         const lf = [...new Set([...(Array.isArray(row.ledger_fields) ? row.ledger_fields : []), ...Object.keys(add)])];
         if (Object.keys(add).length) { updateRows(uid, 'tax_years', [['id', 'eq', row.id]], { ...add, ledger_fields: lf }); out.tax_years = (out.tax_years || 0) + 1; }
+      }
+    }
+    // Facts the ledger knows about an account (rates, limits, reward balances) and the credit score. The newest date wins; a value
+    // the owner typed since (it differs from the last ledger value, and its own date is not older than the fact) stays.
+    // What the app has no field for is kept on the row under ledger_facts.
+    if (Array.isArray(file.facts)) {
+      const FACT_MAP = {
+        credit_cards: { purchase_rate: 'interest_rate', cash_advance_rate: 'cash_rate', balance_transfer_rate: 'balance_transfer_rate', points_balance: 'points_balance', cash_back_balance: 'cash_back_balance', credit_limit: 'credit_limit' },
+        bank_accounts: { overdraft_limit: 'overdraft_limit', overdraft_rate: 'overdraft_rate' },
+        loans: { credit_limit: 'credit_limit', rate: 'interest_rate' },
+      };
+      const tables = ['credit_cards', 'bank_accounts', 'loans', 'investments'];
+      const rowsBy = {};
+      for (const t of tables) rowsBy[t] = selectRows(uid, { table: t });
+      const same = (a, b) => a === b || (Number.isFinite(Number(a)) && Number.isFinite(Number(b)) && a !== '' && b !== '' && a != null && b != null && Number(a) === Number(b));
+      const touched = new Map();
+      const sorted = file.facts.slice(0, 500).filter((e) => e && e.account && e.field && e.value != null && e.value !== '' && isDay(String(e.date || '').slice(0, 10))).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      for (const e of sorted) {
+        const date = String(e.date).slice(0, 10), field = String(e.field).slice(0, 60);
+        if (e.account === 'credit') {
+          if (field !== 'credit_score' || !Number.isFinite(Number(e.value)) || Number(e.value) < 200 || Number(e.value) > 950) continue;
+          const text = `${e.bureau || ''} ${e.note || ''}`;
+          const bureau = ['Equifax', 'TransUnion', 'Experian'].find((b) => text.toLowerCase().includes(b.toLowerCase())) || 'Ledger';
+          const dup = selectRows(uid, { table: 'credit_scores' }).some((x) => x.bureau === bureau && x.date === date);
+          if (!dup) { insertRow(uid, 'credit_scores', { bureau, score: Math.round(Number(e.value)), date, note: e.note ? String(e.note).slice(0, 120) : null, source: 'ledger', created_at: now() }); out.facts = (out.facts || 0) + 1; }
+          continue;
+        }
+        let tbl = null, row = null;
+        for (const t of tables) { const r = rowsBy[t].find((x) => String(x.external_key || '') === String(e.account)); if (r) { tbl = t; row = touched.get(`${t}:${r.id}`) || r; break; } }
+        if (!row) continue;
+        const app = (FACT_MAP[tbl] || {})[field];
+        const v = { value: e.value, unit: e.unit == null ? null : String(e.unit).slice(0, 12), source: String(e.source || '').slice(0, 160), date, ...(e.note ? { note: String(e.note).slice(0, 300) } : {}) };
+        const next = { ...row };
+        if (!app) {
+          const had = (row.ledger_facts || {})[field];
+          if (had && String(had.date) > date) continue;
+          next.ledger_facts = { ...(row.ledger_facts || {}), [field]: v };
+        } else {
+          const num = Number(e.value);
+          if (!Number.isFinite(num)) continue;
+          const dates = row.fact_dates || {}, vals = row.fact_values || {};
+          if (dates[app] && dates[app] > date) continue;
+          const cur = row[app];
+          const last = vals[app] !== undefined ? vals[app] : (app === 'interest_rate' && row.file_rate != null ? row.file_rate : undefined);
+          const typedAt = (row.field_updated || {})[app];
+          const owner = cur != null && cur !== '' && Number(cur) !== 0 && !same(cur, num) && !(last !== undefined && same(cur, last)) && (!typedAt || String(typedAt).slice(0, 10) >= date);
+          next.fact_dates = { ...dates, [app]: date }; next.fact_values = { ...vals, [app]: num };
+          if (!owner) next[app] = num;
+        }
+        if (JSON.stringify(next) === JSON.stringify(row)) continue;
+        touched.set(`${tbl}:${row.id}`, next);
+      }
+      for (const [k, n] of touched) {
+        const [t] = k.split(':');
+        db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(n), t, String(n.id), uid);
+        out.facts = (out.facts || 0) + 1;
       }
     }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }

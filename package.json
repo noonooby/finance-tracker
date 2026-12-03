@@ -19,7 +19,7 @@
     "test": "react-scripts test",
     "eject": "react-scripts eject",
     "server": "node --experimental-sqlite server/server.js",
-    "test:scenarios": "GEMINI_RETRY_MS=0 node --experimental-sqlite --test server/test/scenarios.test.mjs server/test/gemini.test.mjs server/test/edges.test.mjs server/test/india.test.mjs server/test/rules.test.mjs server/test/ledger-integration.test.mjs server/test/scan.test.mjs server/test/plans-reminders.test.mjs server/test/security.test.mjs server/test/room-import.test.mjs server/test/ledger-holdings-tax.test.mjs server/test/ledger-fields.test.mjs"
+    "test:scenarios": "GEMINI_RETRY_MS=0 node --experimental-sqlite --test server/test/scenarios.test.mjs server/test/gemini.test.mjs server/test/edges.test.mjs server/test/india.test.mjs server/test/rules.test.mjs server/test/ledger-integration.test.mjs server/test/scan.test.mjs server/test/plans-reminders.test.mjs server/test/security.test.mjs server/test/room-import.test.mjs server/test/ledger-holdings-tax.test.mjs server/test/ledger-fields.test.mjs server/test/ledger-facts.test.mjs"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",
