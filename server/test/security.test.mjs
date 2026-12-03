@@ -42,6 +42,23 @@ test('push: the same browser address for two people keeps both subscriptions', a
   assert.equal(count(), before + 1);
 });
 
+test('push: a subscription stored under the old id is replaced, not doubled, and unsubscribe removes it', async () => {
+  const t = await login('old@test.local');
+  const ep = 'https://fcm.googleapis.com/fcm/send/oldshape';
+  assert.equal((await sub(t, ep)).status, 200);
+  const mine = S.db.prepare("SELECT id, user_id, data FROM rows WHERE tbl = 'push_subscriptions' AND json_extract(data, '$.endpoint') = ?").all(ep);
+  assert.equal(mine.length, 1);
+  // Make it look like the old shape: id from the endpoint alone.
+  const oldId = 'push:' + require('node:crypto').createHash('sha256').update(ep).digest('hex').slice(0, 32);
+  S.db.prepare("UPDATE rows SET id = ? WHERE tbl = 'push_subscriptions' AND id = ?").run(oldId, mine[0].id);
+  assert.equal((await sub(t, ep)).status, 200);
+  const n = () => S.db.prepare("SELECT COUNT(*) n FROM rows WHERE tbl = 'push_subscriptions' AND json_extract(data, '$.endpoint') = ?").get(ep).n;
+  assert.equal(n(), 1, 'subscribing again must not leave the old row beside the new one');
+  S.db.prepare("UPDATE rows SET id = ? WHERE tbl = 'push_subscriptions' AND json_extract(data, '$.endpoint') = ?").run(oldId, ep);
+  await call('/api/push/unsubscribe', { endpoint: ep }, t);
+  assert.equal(n(), 0, 'unsubscribe must remove an old-shape row');
+});
+
 test('push: a message is never sent along a redirect', async () => {
   const src = fs.readFileSync(path.join(root, 'server', 'push.js'), 'utf8');
   assert.match(src, /redirect: 'error'/);

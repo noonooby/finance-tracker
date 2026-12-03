@@ -10,7 +10,6 @@ export const PAYMENTS_PER_YEAR = { weekly: 52, biweekly: 26, accelerated_biweekl
 
 const round2 = (n) => Math.round(n * 100) / 100;
 const cad = (n) => '$' + (Number(n) || 0).toLocaleString('en-CA', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const dayMs = 864e5;
 const parse = (d) => { const m = String(d || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
 const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 

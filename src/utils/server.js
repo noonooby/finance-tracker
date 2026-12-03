@@ -111,7 +111,6 @@ export const auth = {
   async getUser() { const s = await loadSession(); return { data: { user: s ? s.user : null }, error: null }; },
   onAuthStateChange(fn) { listeners.add(fn); return { data: { subscription: { unsubscribe: () => listeners.delete(fn) } } }; },
   async signOut() {
-    const u = current && current.user;
     try { await api('/api/logout'); } catch {}
     // The figures kept on this device for offline use go too, so the next person on it sees nothing.
     // That includes a picture being scanned, the legacy scan database and the saved filters.

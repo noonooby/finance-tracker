@@ -1443,13 +1443,16 @@ route('POST', '/api/push/subscribe', (req, b) => {
   if (db.prepare("SELECT COUNT(*) n FROM rows WHERE tbl = 'push_subscriptions' AND user_id = ? AND id != ?").get(uid, id).n >= 10) fail(400, 'Reminders are on for 10 devices already. Turn them off on one first.');
   const row = { id, endpoint: String(s.endpoint).slice(0, 1000), keys: { p256dh: String(s.keys.p256dh).slice(0, 200), auth: String(s.keys.auth).slice(0, 100) },
     device: String(b.device || '').slice(0, 80), created_at: now() };
-  tx(() => { db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND id = ?").run(id); db.prepare("INSERT INTO rows (tbl, id, user_id, data) VALUES ('push_subscriptions', ?, ?, ?)").run(id, uid, JSON.stringify({ ...row, user_id: uid })); });
+  tx(() => { db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND id = ?").run(id);
+    // A row stored before ids included the person (same endpoint, older id) is this device too: replace it.
+    db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND user_id = ? AND json_extract(data, '$.endpoint') = ?").run(uid, row.endpoint); db.prepare("INSERT INTO rows (tbl, id, user_id, data) VALUES ('push_subscriptions', ?, ?, ?)").run(id, uid, JSON.stringify({ ...row, user_id: uid })); });
   return { ok: true, id };
 });
 route('POST', '/api/push/unsubscribe', (req, b) => {
   const uid = authUser(req).id;
   const id = pushId(uid, b.endpoint);
   db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND id = ? AND user_id = ?").run(id, uid);
+  db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND user_id = ? AND json_extract(data, '$.endpoint') = ?").run(uid, String(b.endpoint || '').slice(0, 1000));
   return { ok: true };
 });
 route('POST', '/api/push/test', async (req) => {
