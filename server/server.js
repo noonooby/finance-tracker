@@ -799,19 +799,22 @@ function importHistory(uid, file, opts = {}) {
     // app_line, spec docs/specs/2026-12-03-typed-entry-reconciles-with-bank.md): the two become one line, the ledger's. The typed line is
     // undone, so the money it moved goes back, and is marked merged_into; its note goes onto the ledger's line. Nothing else changes.
     let reconciled = 0;
+    // the typed note is kept in typed_note and stays in front of whatever note the ledger sends (ledger-sync.js compares the same way)
+    const withTyped = (typed, notes) => (typed ? [typed, notes].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') : notes || null);
     for (const l of file.lines || []) {
       if (!l || l.app_line == null) continue;
       const t = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(l.app_line)]], limit: 1 })[0];
       if (!t || t.source === 'import' || t.status === 'undone' || t.status === 'deleted') continue;
       const r = p.rows.find((x) => (Array.isArray(x.external_ids) && x.external_ids.length ? x.external_ids : [x.external_id]).map(String).includes(String(l.id)));
       if (!r) continue;
+      // the ledger's line must end up here and active: one deleted or undone here stays so, and then the typed line stays too
+      const was = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(r.id)]], limit: 1 })[0];
+      if (was && was.status !== 'active') continue;
       reverseInner(uid, t.id, { remove: true });
       const done = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(t.id)]], limit: 1 })[0];
       db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...done, merged_into: r.id }), 'transactions', String(t.id), uid);
-      if (t.notes && !String(r.notes || '').includes(t.notes)) r.notes = [t.notes, r.notes].filter(Boolean).join(' · ');
-      const was = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(r.id)]], limit: 1 })[0];
-      if (was && was.source === 'import' && !was.updated_at && was.status === 'active' && r.notes !== was.notes)
-        db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...was, notes: r.notes }), 'transactions', String(r.id), uid);
+      if (t.notes) { r.typed_note = t.notes; r.notes = withTyped(t.notes, r.notes); }
+      if (was && t.notes) db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...was, typed_note: t.notes, notes: withTyped(t.notes, was.notes) }), 'transactions', String(r.id), uid);
       reconciled++;
     }
     // Lines the ledger took back go in the same step as everything else, so a refused push changes nothing.
@@ -1187,7 +1190,9 @@ function importHistory(uid, file, opts = {}) {
         if (!was || was.source !== 'import' || was.updated_at || was.status !== 'active') { out.kept_yours++; continue; }
         // A line made from two or more of the ledger's rows keeps its shape: the correction only changes what is kept about that row.
         if (Array.isArray(was.external_ids) && was.external_ids.length > 1 && !(Array.isArray(r.external_ids) && r.external_ids.length > 1)) { relabel(was, r); out.replaced++; continue; }
-        db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...r, user_id: uid, created_at: was.created_at }), 'transactions', r.id, uid);
+        // a typed note this line took over stays (r carries it already when it was taken over in this same push)
+        const keep = !r.typed_note && was.typed_note ? { typed_note: was.typed_note, notes: withTyped(was.typed_note, r.notes) } : {};
+        db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...r, ...keep, user_id: uid, created_at: was.created_at }), 'transactions', r.id, uid);
         out.replaced++;
       } else if (opts.replace) {
         // A correction is for a line that is here: it never adds one. The other side of a movement between two accounts is
@@ -1253,7 +1258,7 @@ function exportData(uid, since) {
       const acct = byId.get(`${l.table}:${l.id}`);
       return acct ? { account_id: acct.id, account_key: acct.key, account: acct.name, amount: fromCents((acct.owed ? -1 : 1) * cents(l.amount)) } : null;
     }).filter((m) => m && m.amount);
-    lines.push({ id: t.id, external_id: t.external_id || null, external_ids: Array.isArray(t.external_ids) ? t.external_ids : t.external_id ? [t.external_id] : [], side_labels: t.side_labels || null, notes: t.notes || null, type: t.type, date: String(t.date || '').slice(0, 10), amount: Number(t.amount) || 0, currency: t.currency || 'CAD', description: t.description || '',
+    lines.push({ id: t.id, external_id: t.external_id || null, external_ids: Array.isArray(t.external_ids) ? t.external_ids : t.external_id ? [t.external_id] : [], side_labels: t.side_labels || null, notes: t.notes || null, typed_note: t.typed_note || null, type: t.type, date: String(t.date || '').slice(0, 10), amount: Number(t.amount) || 0, currency: t.currency || 'CAD', description: t.description || '',
       category: t.category_name || null, ledger_category: t.ledger_category || null, moves, pending: t.pending === true, undone: t.status === 'undone' || t.status === 'deleted',
       source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null,
       user_set: t.user_set || null, edited_from: t.edited_from || null, counts_on: t.counts_on || null, refund_of: t.refund_of ?? null });

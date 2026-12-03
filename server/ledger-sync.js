@@ -27,7 +27,9 @@ function differing(d, live, R = rulesNow()) {
     const groups = new Set(known.map((x) => by.get(x).transfer_id || `alone ${x}`));
     const labels = l.side_labels || {};
     if (known.some((x) => by.get(x).note && !S(l.notes || '').includes(by.get(x).note))) all();
-    const said = first ? [first.counterparty, first.note].filter(Boolean).join(' · ') || null : null;
+    const said0 = first ? [first.counterparty, first.note].filter(Boolean).join(' · ') || null : null;
+    // a note typed here on a line the ledger's row took over stays in front of the ledger's own (server.js importHistory, typed_note)
+    const said = l.typed_note ? [l.typed_note, said0].filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(' · ') : said0;
     // A row whose amount changed (a tip or a conversion the statement shows) brings its line along too.
     const moved = first && ids.length === 1 && Math.abs(Math.round(Number(first.amount) * 100)) !== Math.abs(Math.round(Number(l.amount) * 100));
     if (!first || moved || (first.category || null) !== (l.ledger_category || null) || first.date !== l.date || (ids.length > 1 && groups.size > 1)

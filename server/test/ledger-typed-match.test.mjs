@@ -103,3 +103,25 @@ test('a typed line the ledger did not match stays as typed', async () => {
   { const r0 = await push({ accounts: [card('tm6')], lines: [row('S6', 'tm6', { amount: -41, date: '2026-11-01' }), row('L6', 'tm6', { amount: -40 })] }); assert.equal(r0.status, 200, JSON.stringify(r0.body)); }
   assert.equal((await all('transactions')).find((x) => String(x.id) === String(t.id)).status, 'active');
 });
+
+test('the typed note stays on the line through later pushes that no longer carry app_line', async () => {
+  const r = await push({ accounts: [card('tm1')], lines: [row('S1', 'tm1', { amount: -40, date: '2026-11-01' }), row('L1', 'tm1', { category: 'Coffee shops' })] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  const l1 = (await all('transactions')).find((x) => x.external_id === 'L1' && x.status === 'active');
+  assert.match(l1.notes || '', /with Sam/);
+  assert.equal(l1.ledger_category, 'Coffee shops', 'the ledger still updates the line');
+  const again = await push({ accounts: [card('tm1')], lines: [row('S1', 'tm1', { amount: -40, date: '2026-11-01' }), row('L1', 'tm1', { category: 'Coffee shops' })] });
+  assert.equal(again.body.differed, 0, 'nothing differs once the line holds the typed note');
+});
+
+test('a typed line whose bank line was deleted here stays: the purchase is never left with no line', async () => {
+  { const r0 = await push({ accounts: [card('tm7')], lines: [row('L7', 'tm7')] }); assert.equal(r0.status, 200, JSON.stringify(r0.body)); }
+  const imp = (await all('transactions')).find((x) => x.external_id === 'L7');
+  assert.equal((await post('/api/db', { table: 'transactions', action: 'update', filters: [['id', 'eq', imp.id]], values: { status: 'deleted', undone_at: '2026-11-21' } })).status, 200);
+  const c = await accountOf('tm7');
+  const t = await type(c.id, 2.52);
+  const r = await push({ accounts: [card('tm7')], lines: [row('L7', 'tm7', { app_line: String(t.id) })] });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.reconciled || 0, 0);
+  assert.equal((await all('transactions')).find((x) => String(x.id) === String(t.id)).status, 'active');
+});
