@@ -67,3 +67,12 @@ test('a schedule with no usable amount is named in the problems, not dropped sil
   const p = plan(f, 'uidfields3', new Map());
   assert.ok(p.problems.some((x) => /fee0/.test(x)));
 });
+
+test('ledger: a plan with a planned amount and nothing required is a planned bill, not a due one', () => {
+  const p = plan({ accounts: [{ key: 'flex-1', institution: 'Flexiti', name: 'Flexiti 1', kind: 'loan', currency: 'CAD', balance: 4364.04, balance_date: '2026-12-02' }], lines: [],
+    schedules: [{ id: 'flexiti-1', kind: 'bnpl', name: 'Flexiti plan', payee: 'Flexiti', account: 'flex-1', amount: 485, amount_kind: 'planned', required: 0, every: 'monthly', next: '2026-12-09', until: '2027-08-09' }] }, 'u1');
+  const b = p.bills.find((x) => x.name === 'Flexiti plan');
+  assert.ok(b, p.problems.join('; '));
+  assert.equal(b.planned, true);
+  assert.match(b.notes, /Planned/);
+});

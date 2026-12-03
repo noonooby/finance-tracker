@@ -299,7 +299,8 @@ export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts 
     out.push({ date, name: b.name, amount: round2(Number(b.amount) || 0), kind: 'bill', cash: !paid && !onCard && !onLoan, auto: !!paid || onCard || onLoan, paid: !!paid, from: b.payment_method_name || null,
       ...(lq && lq.amount_basis === 'estimated' && !paid ? { estimated: true, why: lq.amount_why || null }
         : lq && lq.date_basis === 'estimated' && !paid ? { estimated: true, date_estimated: true, why: lq.date_why || null } : {}),
-      note: paid ? 'recorded' : onCard ? `charged to the card, repeats ${b.frequency}` : onLoan ? `added to what is owed, repeats ${b.frequency}` : `repeats ${b.frequency}` });
+      ...(b.planned ? { planned: true } : {}),
+      note: paid ? 'recorded' : b.planned ? `planned, nothing required, repeats ${b.frequency}` : onCard ? `charged to the card, repeats ${b.frequency}` : onLoan ? `added to what is owed, repeats ${b.frequency}` : `repeats ${b.frequency}` });
   }
   return out.sort((a, b) => String(a.date).localeCompare(String(b.date)));
 }
@@ -317,7 +318,7 @@ export function billDates(bills, transactions, today, end) {
     if (b.frequency === 'once') { const paid = billPaid(b, transactions, d); if (d <= end && (d >= t || !paid)) out.push({ bill: b, date: d, paid: d < t ? null : paid }); continue; }
     const anchor = dayOfMonth(d);
     for (let i = 0; d < t && i < 600; i++) { prev = d; d = nextBillDate(d, b.frequency, anchor); }
-    if (prev && prev <= last && daysBetween(parse(prev), new Date(today.getFullYear(), today.getMonth(), today.getDate())) <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
+    if (prev && !b.planned && prev <= last && daysBetween(parse(prev), new Date(today.getFullYear(), today.getMonth(), today.getDate())) <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
     for (let i = 0; d && d <= end && d <= last && i < 60; i++) { out.push({ bill: b, date: d, paid: billPaid(b, transactions, d) }); d = nextBillDate(d, b.frequency, anchor); }
   }
   return out;

@@ -313,6 +313,7 @@ function plan(file, uid, known, taken = new Set()) {
     if (mine) { loanOf.values.ledger_dues = [...(loanOf.values.ledger_dues || []), ...dueList(s)].sort((x, y) => x.date.localeCompare(y.date)); continue; }
     if (!(amount > 0) || !FREQ[s.every]) { problems.push(`Schedule ${s.id}: left out (no amount above zero or no known repeat)`); continue; }
     if (loanOf) loanOf.values.paid_by_bills = true;
+    const planned = s.amount_kind === 'planned' && !(Number(s.required) > 0);
     // A bill is tied to its payments by the merchant's key: the one its recent purchases carry, when one fits the payee and no
     // other bill has it (a merchant has one tracked bill).
     const want = mkey(String(s.payee || s.name).split('(')[0]);
@@ -335,7 +336,9 @@ function plan(file, uid, known, taken = new Set()) {
       ...(loanOf ? { loan_id: loanOf.id } : {}),
       // The last day it falls due, when the file says it ends (the last instalment of a plan).
       ...(isDay(s.until) ? { end_date: s.until } : {}),
-      source: 'import', notes: [s.pay_from ? `Paid from ${String(s.pay_from).slice(0, 80)}${s.autopay ? ', by itself' : ''}.` : '', isDay(s.until) ? `Ends ${s.until}.` : '', String(s.note || '').slice(0, 220)].filter(Boolean).join(' ') || null });
+      // A planned amount with nothing required (paying a plan down before its deadline) is the owner's plan, never a payment due.
+      ...(planned ? { planned: true } : {}),
+      source: 'import', notes: [planned ? 'Planned: nothing is required each month.' : '', s.pay_from ? `Paid from ${String(s.pay_from).slice(0, 80)}${s.autopay ? ', by itself' : ''}.` : '', isDay(s.until) ? `Ends ${s.until}.` : '', String(s.note || '').slice(0, 220)].filter(Boolean).join(' ') || null });
   }
 
   // Bills the file says have ended.
