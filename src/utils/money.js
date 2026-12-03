@@ -10,6 +10,7 @@
 //   gift card     balance = value left on the card         (purchase with it: negative)
 //   loan          balance = amount owed                    (payment: negative)
 import { moveMoney, reverseTransaction, api } from './server';
+import { daysBetween } from './spending';
 import { periodicRate, periodDays } from './finance';
 
 export { reverseTransaction };
@@ -272,7 +273,7 @@ export function cardDueAfterPayment(card, payDate, balanceAfter) {
   const due = at(card && card.due_date), paid = at(payDate);
   if (!due || !paid || card.is_gift_card) return null;
   if (card.connected_payment_source && card.connected_payment_source_id && round2(balanceAfter) > 0) return null;
-  if ((due - paid) / 864e5 > 25) return null;
+  if (daysBetween(paid, due) > 25) return null;
   const day = due.getDate();
   let d = due;
   do {

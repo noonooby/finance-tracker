@@ -178,10 +178,15 @@ export function findRecurring(transactions, bills = [], today = new Date()) {
   return out.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
 }
 
+// Whole days from a to b (both dates): a clock change makes a day 23 or 25 hours, so the gap is rounded, not divided.
+export const daysBetween = (a, b) => Math.round((b - a) / 864e5);
+
 // Whether a tracked bill's due day already has its purchase recorded (same merchant, within a few days, amount within 15%).
 export function billPaid(bill, transactions, date) {
   const at = parse(date);
   if (!at) return null;
+  // The window never reaches past half the period, or last week's payment would silence this week's bill.
+  const window = bill.frequency === 'weekly' ? 3 : 4;
   return (transactions || []).find((t) => live(t) && t.type === 'expense' && mkey(t.description) === bill.key
-    && Math.abs((parse(t.date) - at) / 864e5) <= 4 && Math.abs((Number(t.amount) || 0) - Number(bill.amount)) <= Number(bill.amount) * 0.15) || null;
+    && parse(t.date) && Math.abs(daysBetween(at, parse(t.date))) <= window && Math.abs((Number(t.amount) || 0) - Number(bill.amount)) <= Number(bill.amount) * 0.15) || null;
 }

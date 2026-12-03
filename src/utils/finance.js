@@ -1,4 +1,4 @@
-import { nextBillDate, billPaid, dayOfMonth, nextDue, dueDatesBetween } from './spending';
+import { nextBillDate, billPaid, dayOfMonth, nextDue, dueDatesBetween, daysBetween } from './spending';
 import { keptTotal, accountTerms, lineTerms } from './accounts';
 // Money arithmetic that does not change anything: interest, amortization, how current each figure is, and where you stand.
 // Pure functions, so the screens and the scenario tests use the same rules.
@@ -83,7 +83,7 @@ export function freshness(asOf, today = new Date()) {
   const d = parse(asOf);
   if (!d) return { days: null, stale: true, label: 'No date' };
   const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const days = Math.round((t - d) / dayMs);
+  const days = daysBetween(d, t);
   const label = days <= 0 ? 'today' : days === 1 ? 'yesterday' : days < 60 ? `${days} days ago` : d.toLocaleDateString('en-CA', { month: 'short', day: 'numeric', year: 'numeric' });
   return { days, stale: days > STALE_DAYS, label };
 }
@@ -137,27 +137,12 @@ export function position({ bankAccounts = [], creditCards = [], loans = [], inve
   };
 }
 
-// What a card's next payment takes. A card that pays itself takes what its automatic payment is set to (the whole
-// balance unless set to the minimum or a fixed amount); one you pay yourself is counted at its minimum.
-function cardPaymentDue(c) {
-  const bal = Number(c.balance) || 0;
-  if (bal <= 0) return 0;
-  const min = Number(c.minimum_payment || c.payment_amount) || 0;
-  if (!c.connected_payment_source) return Math.min(bal, min || bal);
-  const mode = c.autopay_mode || 'statement';
-  if (mode === 'fixed') return Math.min(bal, Number(c.autopay_fixed) || bal);
-  if (mode === 'minimum') return Math.min(bal, min || Math.max(10, round2(bal * 0.03)));
-  return bal;
-}
-
 // The month ahead, as the bot works it out: money you can spend now, plus pay due before the end of the month,
 // minus scheduled loan and card payments due before then, and tracked bills paid from a bank account that are not recorded yet
 // (a bill on a card is counted when the card is paid).
 export function monthEnd({ liquid, incomeSchedules = [], loans = [], creditCards: allCards = [], bills = [], transactions = [] }, today = new Date()) {
-  const creditCards = allCards.filter(isCanadian);
   const end = iso(new Date(today.getFullYear(), today.getMonth() + 1, 0));
   const t = iso(today);
-  const due = (d) => d && d >= t && d <= end;
   // Pay and loan payments that repeat inside the month count each time they fall (weekly pay comes four times, not once).
   const times = (next, frequency, start) => dueDatesBetween(next, frequency || 'monthly', dayOfMonth(start) || dayOfMonth(next), t, end);
   const coming = incomeSchedules.filter((s) => s.is_active !== false).reduce((sum, x) => {
@@ -166,18 +151,13 @@ export function monthEnd({ liquid, incomeSchedules = [], loans = [], creditCards
     if (x.recurring_duration_type === 'occurrences' && x.recurring_occurrences_total) dates = dates.slice(0, Math.max(0, x.recurring_occurrences_total - (x.recurring_occurrences_completed || 0)));
     return sum + dates.length * (Number(x.amount) || 0);
   }, 0);
-  const going = loans.filter((l) => !l.on_card_id).reduce((sum, l) => {
-    // Never more than is still owed (when the balance is known).
-    let left = l.balance == null ? Infinity : Math.max(0, Number(l.balance) || 0);
-    for (let i = times(l.next_payment_date, l.frequency, l.start_date).length; i > 0 && left > 0; i--) {
-      const pay = Math.min(Number(l.payment_amount) || 0, left);
-      sum += pay; left -= pay;
-    }
-    return sum;
-  }, 0)
-    + creditCards.filter((c) => !c.is_gift_card && Number(c.balance) > 0 && due(String(c.due_date || '').slice(0, 10))).reduce((s, c) => s + cardPaymentDue(c), 0)
-    + billDates(bills, transactions, today, end).filter((x) => !x.paid && !['credit_card', 'loan'].includes(x.bill.payment_method)).reduce((s, x) => s + (Number(x.bill.amount) || 0), 0);
-  return { end, now: round2(liquid), coming: round2(coming), going: round2(going), atEnd: round2(liquid + coming - going) };
+  // What goes out of an account before the end of the month: the same items the weeks ahead lists, so the two always agree
+  // (cards including the next statement's estimate and late dues, loans the ledger has not seen paid, bills not recorded yet).
+  const span = Math.max(0, daysBetween(new Date(today.getFullYear(), today.getMonth(), today.getDate()), new Date(today.getFullYear(), today.getMonth() + 1, 0)));
+  const goingItems = upcoming({ creditCards: allCards, loans, bankAccounts: [], bills, transactions }, today, span).filter((x) => x.cash && x.date <= end && ['card', 'loan', 'bill'].includes(x.kind));
+  const going = goingItems.reduce((s, x) => s + (Number(x.amount) || 0), 0);
+  const estimated = goingItems.some((x) => x.estimated);
+  return { end, now: round2(liquid), coming: round2(coming), going: round2(going), atEnd: round2(liquid + coming - going), ...(estimated ? { estimated: true } : {}) };
 }
 
 // The month-end figure for the app's loaded data. Every screen that shows it uses this, so they always agree.
@@ -237,6 +217,10 @@ export function monthlyCost({ creditCards: allCards = [], loans = [], bankAccoun
   return { total: round2(items.reduce((s, x) => s + x.amount, 0)), items };
 }
 
+// What the ledger saw of one due date of a bill or loan: the entry when it was paid (or nothing was owed), else null.
+const settledByLedger = (x, date) => (Array.isArray(x.ledger_dues) ? x.ledger_dues : []).find((q) => q && q.date === date && (q.status === 'paid' || q.status === 'none')) || null;
+const ledgerPaidNote = (q) => `paid ${cad(q.paid)}${q.paid_on ? ` on ${new Date(`${q.paid_on}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : ''}${q.paid_from ? ` from ${q.paid_from}` : ''}`;
+
 // Everything due in the next `days` days, soonest first, and whether it pays itself or you pay it.
 // -> [{ date, name, amount, kind: 'card'|'loan'|'plan'|'bill'|'promo_end', auto, from, note, cash }]  cash: it takes money out of an account
 export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts = [], bills = [], transactions = [] }, today = new Date(), days = 30) {
@@ -252,11 +236,11 @@ export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts 
     const d = c.due_date && String(c.due_date).slice(0, 10);
     if (bal > 0 && (inWindow(d) || late(d))) {
       const mode = c.autopay_mode || 'statement';
-      const min = Number(c.minimum_payment) || Math.min(bal, Math.max(10, round2(bal * 0.03)));
+      const min = Number(c.minimum_payment || c.payment_amount) || Math.min(bal, Math.max(10, round2(bal * 0.03)));
       // The statement for this due day, when it is known: that is what is asked for, and it leaves out what was charged since.
       const onStatement = c.statement_due && String(c.statement_due).slice(0, 10) === d;
       const stated = onStatement && c.statement_balance != null && c.statement_balance !== '' ? Math.min(bal, Number(c.statement_balance) || 0) : null;
-      const amount = mode === 'fixed' ? Math.min(bal, Number(c.autopay_fixed) || bal) : mode === 'minimum' ? min : stated != null ? stated : bal;
+      const amount = mode === 'fixed' ? Math.min(bal, Number(c.autopay_fixed) || bal) : mode === 'minimum' ? min : stated != null ? stated : !c.connected_payment_source ? Math.min(bal, Number(c.minimum_payment || c.payment_amount) || bal) : bal;
       // The ledger saw payments reach the card after this statement came out: what is left, and when and from where it was paid.
       const st = onStatement && ['paid', 'part', 'none'].includes(c.statement_status) ? c.statement_status : null;
       if (st) {
@@ -280,15 +264,19 @@ export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts 
     }
   }
   for (const l of loans) {
-    let left = Number(l.balance) || 0;
+    // A loan whose balance is not known is still counted, each time, at its payment.
+    let left = l.balance == null || l.balance === '' ? Infinity : Number(l.balance) || 0;
     const first = l.next_payment_date && String(l.next_payment_date).slice(0, 10);
     if (left <= 0 || !(inWindow(first) || late(first))) continue;
     const card = l.on_card_id && creditCards.find((c) => String(c.id) === String(l.on_card_id));
     // Every payment that falls in the window (a weekly loan has four or five), never more than is still owed.
     for (const d of dueDatesBetween(first, l.frequency || 'monthly', dayOfMonth(l.start_date) || dayOfMonth(first), late(first) ? first : t, end)) {
       if (left <= 0) break;
-      const amount = Math.min(left, Number(l.payment_amount) || left);
-      left = round2(left - amount);
+      // The ledger saw this payment made (or nothing was owed): shown as paid, taken off nothing.
+      const q = settledByLedger(l, d);
+      if (q) { out.push({ date: d, name: l.name, amount: 0, kind: 'loan', cash: false, auto: true, paid: true, from: q.paid_from || null, note: q.status === 'none' ? 'nothing owed' : ledgerPaidNote(q) }); continue; }
+      const amount = Math.min(left, Number(l.payment_amount) || left); if (!Number.isFinite(amount)) continue;
+      if (Number.isFinite(left)) left = round2(left - amount);
       if (l.on_card_id) {
         out.push({ date: d, name: l.name, amount: round2(amount), kind: 'plan', cash: false, auto: true, from: card ? card.name : 'the card', note: 'installment billed on the card' });
       } else {
@@ -301,11 +289,10 @@ export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts 
     // A bill charged to a card is paid when the card is paid, so it is not another payment you make.
     const onCard = b.payment_method === 'credit_card', onLoan = b.payment_method === 'loan';
     // The ledger saw this due date paid (or nothing was owed): shown as paid, with when and from where.
-    const q = (Array.isArray(b.ledger_dues) ? b.ledger_dues : []).find((x) => x && x.date === date && (x.status === 'paid' || x.status === 'none'));
+    const q = settledByLedger(b, date);
     if (q) {
-      const on = q.paid_on ? ` on ${new Date(`${q.paid_on}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}` : '';
       out.push({ date, name: b.name, amount: 0, kind: 'bill', cash: false, auto: true, paid: true, from: q.paid_from || b.payment_method_name || null,
-        note: q.status === 'none' ? 'nothing owed' : `paid ${cad(q.paid)}${on}${q.paid_from ? ` from ${q.paid_from}` : ''}` });
+        note: q.status === 'none' ? 'nothing owed' : ledgerPaidNote(q) });
       continue;
     }
     const paid = seenHere;
@@ -331,7 +318,7 @@ export function billDates(bills, transactions, today, end) {
     if (b.frequency === 'once') { const paid = billPaid(b, transactions, d); if (d <= end && (d >= t || !paid)) out.push({ bill: b, date: d, paid: d < t ? null : paid }); continue; }
     const anchor = dayOfMonth(d);
     for (let i = 0; d < t && i < 600; i++) { prev = d; d = nextBillDate(d, b.frequency, anchor); }
-    if (prev && prev <= last && (today - parse(prev)) / dayMs <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
+    if (prev && prev <= last && daysBetween(parse(prev), new Date(today.getFullYear(), today.getMonth(), today.getDate())) <= 3 && !billPaid(b, transactions, prev)) out.push({ bill: b, date: prev, paid: null });
     for (let i = 0; d && d <= end && d <= last && i < 60; i++) { out.push({ bill: b, date: d, paid: billPaid(b, transactions, d) }); d = nextBillDate(d, b.frequency, anchor); }
   }
   return out;

@@ -101,6 +101,12 @@ function dueFor(rows, today, soon) {
     const d = coming(c.due_date, 'monthly');
     // The ledger saw this statement paid (in full, or nothing was owed): no reminder. Part paid: what is left.
     const st = c.statement_due && String(c.statement_due).slice(0, 10) === d ? c.statement_status : null;
+    // A statement that came due and was not paid in full (nothing seen, or part): one reminder to check it, up to 45 days after.
+    const sd = c.statement_due && String(c.statement_due).slice(0, 10);
+    const overdue = sd && sd < today && sd >= iso(new Date(parse(today).getFullYear(), parse(today).getMonth(), parse(today).getDate() - 45))
+      && !['paid', 'none'].includes(c.statement_status) && !c.statement_estimated && !c.estimated;
+    if (overdue) out.push({ id: `check:card:${c.id}:${sd}`, date: today, title: `Check: ${c.name} payment was due ${new Date(`${sd}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`,
+      body: c.statement_status === 'part' ? `${money(c.statement_left)} of the statement is still unpaid.` : 'No payment has shown up yet. If it was paid, it will show once the bank sends it; if not, it still needs paying.', url: '/cards' });
     if (st === 'paid' || st === 'none') continue;
     if (d === today || d === soon) out.push({ id: `card:${c.id}:${d}:${d === today ? 0 : 2}`, date: d, title: `${c.name} payment due ${when(d)}`,
       body: st === 'part' ? `${money(c.statement_left)} left of the ${money(c.statement_balance)} statement.`
@@ -136,7 +142,7 @@ function dueFor(rows, today, soon) {
     // Already recorded (same merchant within 4 days, amount within 15%): no reminder.
     const at = parse(d);
     const paid = at && rows('transactions').some((t) => t.type === 'expense' && t.status !== 'undone' && t.status !== 'deleted'
-      && require('./reader').mkey(t.description) === b.key && parse(t.date) && Math.abs((parse(t.date) - at) / 864e5) <= 4
+      && require('./reader').mkey(t.description) === b.key && parse(t.date) && Math.abs(Math.round((parse(t.date) - at) / 864e5)) <= (b.frequency === 'weekly' ? 3 : 4)
       && Math.abs((Number(t.amount) || 0) - Number(b.amount)) <= Number(b.amount) * 0.15);
     if (!paid && (d === today || d === soon)) out.push({ id: `bill:${b.id}:${d}:${d === today ? 0 : 2}`, date: d, title: `${b.name} due ${when(d)}`,
       body: `${Number(b.amount) > 0 ? `About ${money(b.amount)}` : 'The amount is not known yet'}${b.payment_method_name ? ` from ${b.payment_method_name}` : ''}.`, url: '/bills' });

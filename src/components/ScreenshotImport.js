@@ -1213,7 +1213,7 @@ export default function ScreenshotImport({ bankAccounts = [], creditCards = [], 
                           <input className={input} value={x.name} maxLength={60} onChange={(e) => setInv({ name: e.target.value })} /></label>
                         <label className="block text-sm"><span className={muted}>Kind</span>
                           <select className={input} value={x.kind} onChange={(e) => setInv({ kind: e.target.value })}>
-                            {(x.table === 'assets' ? ['Home', 'Car', 'Other'] : ['TFSA', 'RRSP', 'FHSA', 'RESP', 'Brokerage', 'Pension', 'Crypto', 'Other']).map((k) => <option key={k}>{k}</option>)}
+                            {(x.table === 'assets' ? ['Home', 'Car', 'Other'] : ['TFSA', 'RRSP', 'FHSA', 'RESP', 'LIRA', 'Brokerage', 'Pension', 'Crypto', 'Other']).map((k) => <option key={k}>{k}</option>)}
                           </select></label>
                         <label className="block text-sm col-span-2"><span className={muted}>Value today</span>
                           <input className={input} type="number" step="0.01" inputMode="decimal" value={x.balance} placeholder="Not shown" onChange={(e) => setInv({ balance: e.target.value })} /></label>

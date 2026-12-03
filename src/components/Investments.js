@@ -199,7 +199,7 @@ export default function Investments() {
           <option value="assets">Property</option>
         </select>
         <select className={input} value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })} aria-label="Kind">
-          {(form.table === 'assets' ? ['Home', 'Car', 'Other'] : ['TFSA', 'RRSP', 'FHSA', 'RESP', 'Brokerage', 'Pension', 'Crypto', 'Other']).map((k) => <option key={k}>{k}</option>)}
+          {(form.table === 'assets' ? ['Home', 'Car', 'Other'] : ['TFSA', 'RRSP', 'FHSA', 'RESP', 'LIRA', 'Brokerage', 'Pension', 'Crypto', 'Other']).map((k) => <option key={k}>{k}</option>)}
         </select>
         <input className={input} placeholder="Name, for example Wealthsimple TFSA" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <input className={input} type="number" step="0.01" inputMode="decimal" placeholder="What it is worth today" value={form.balance} onChange={(e) => setForm({ ...form, balance: e.target.value })} />

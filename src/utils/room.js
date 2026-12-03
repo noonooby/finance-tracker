@@ -5,6 +5,8 @@ const round2 = (n) => Math.round(Number(n) * 100) / 100;
 const isDay = (d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''));
 const live = (t) => t && t.status !== 'undone' && t.status !== 'deleted';
 
+const INSIDE = /^(investment activity|transfer:\s*registered plan moved in)/i;
+
 // Money into (+) and out of (-) the accounts of one kind. Moving between two accounts of the same kind is neither.
 export function movements(kind, investments = [], transactions = []) {
   const ids = new Set(investments.filter((i) => String(i.kind || '').toUpperCase() === kind).map((i) => String(i.id)));
@@ -17,6 +19,8 @@ export function movements(kind, investments = [], transactions = []) {
     const into = t.transfer_to === 'investment' && ids.has(String(t.to_account_id));
     const from = t.payment_method === 'investment' && ids.has(String(t.payment_method_id));
     if (into === from) continue;
+    // Trades inside the account, and a plan moved in from another institution, are not money put in or taken out.
+    if (INSIDE.test(String(t.ledger_category || ''))) continue;
     out.push({ date: String(t.date).slice(0, 10), amount: into ? amount : -amount });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));

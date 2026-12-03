@@ -1,7 +1,7 @@
 // Savings goals, bill price changes and the credit score log: worked out from what is already recorded. Nothing here moves money.
 import { mkey, brandWords, brandName } from './categoryRules';
 import { programRate } from './cards';
-import { countDay, inDollars } from './spending';
+import { countDay, inDollars, daysBetween } from './spending';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const parse = (v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -36,7 +36,7 @@ export function goalsProgress(goals, accounts = {}, today = new Date()) {
     const by = parse(g.date);
     let monthly = null, late = false;
     if (by && left > 0) {
-      const days = (by - new Date(today.getFullYear(), today.getMonth(), today.getDate())) / 864e5;
+      const days = daysBetween(new Date(today.getFullYear(), today.getMonth(), today.getDate()), by);
       late = days < 0;
       monthly = round2(left / Math.max(1, Math.round(days / 30.44)));
     }
@@ -100,7 +100,7 @@ export function freeAtMonthEnd({ atEnd, budgets = [], unpaidBills = [], goalNeed
 export function chargesToCheck(transactions, today = new Date(), seen = []) {
   const done = new Set(seen || []);
   const day0 = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const recent = (t) => { const d = parse(t.date); return d && (day0 - d) / 864e5 <= 14 && d <= day0; };
+  const recent = (t) => { const d = parse(t.date); return d && daysBetween(d, day0) <= 14 && d <= day0; };
   const spend = (transactions || []).filter((t) => live(t) && t.type === 'expense' && Number(t.amount) > 0 && mkey(t.description).length >= 3);
   const by = new Map();
   for (const t of spend) { const k = mkey(t.description); if (!by.has(k)) by.set(k, []); by.get(k).push(t); }

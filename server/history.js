@@ -40,7 +40,7 @@ const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|pa
 // India accounts: the ledger key, a name with (India), the bank's name, or a field the file sets.
 const inIndia = (a, key) => a.region === 'IN' || String(a.currency || '').toUpperCase() === 'INR' || /(^|-)india(-|$)/.test(key || '') || /\(india\)/i.test(a.name || '') || /\bidfc\b/i.test(a.institution || '');
 const { isDay, cents } = require('./days');
-const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.test(name) ? 'FHSA' : /\b(rrsp|lira)\b/i.test(name) ? 'RRSP'
+const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.test(name) ? 'FHSA' : /\brrsp\b/i.test(name) ? 'RRSP' : /\blira\b/i.test(name) ? 'LIRA'
   : /crypto/i.test(name) ? 'Crypto' : /pension/i.test(name) ? 'Pension' : /non-registered|margin|brokerage/i.test(name) ? 'Brokerage' : 'Other');
 
 // known: what each of the ledger's categories already is here (true when it is income), so a file holding only part of the
