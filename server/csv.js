@@ -51,6 +51,14 @@ function money(s) {
   return sign * Number(v);
 }
 
+// What the wording of a line says it is, in one place for every bank. Unclear wording stays unclassified.
+function kindOf(m) {
+  const s = String(m || '').toLowerCase();
+  if (/\b(e-?transfer|interac e-?trf|transfer (to|from)|trf (to|from)|own account|between accounts)\b/.test(s)) return 'transfer';
+  if (/payment\W*(-\W*)?thank you|payment received|\b(visa|mastercard|master card|mc|amex|american express)\b.*\bpayment\b|\bpayment\b.*\b(visa|mastercard|amex)\b|\bcard payment\b|credit card payment/.test(s)) return 'card_payment';
+  return null;
+}
+
 // -> { lines: [{ date, merchant, amount, direction }], notes: [..], skipped }
 function parse(text) {
   let rs = rows(text);
@@ -117,6 +125,8 @@ function parse(text) {
     }
   }
 
+  const marked = amountCol != null && debit == null && credit == null && rs.some((r) => /\b(CR|DR)$/i.test(String(r[amountCol] || '').trim()));
+  if (marked) notes.push('Amounts marked CR were read as money in and DR as money out.');
   const lines = []; let skipped = 0;
   for (const r of rs.slice(0, 3000)) {
     const date = toDate(r[dateCol]);
@@ -125,12 +135,15 @@ function parse(text) {
       const o = debit != null ? money(r[debit]) : null, i = credit != null ? money(r[credit]) : null;
       if (o) { amount = Math.abs(o); direction = 'out'; } else if (i) { amount = Math.abs(i); direction = 'in'; }
     } else {
-      const a = money(r[amountCol]);
-      if (a) { amount = Math.abs(a); direction = Math.sign(a) === outSign ? 'out' : 'in'; }
+      const a = money(r[amountCol]), mark = String(r[amountCol] || '').trim().match(/\b(CR|DR)$/i);
+      if (a) { amount = Math.abs(a); direction = marked && mark ? (mark[1].toUpperCase() === 'CR' ? 'in' : 'out') : Math.sign(a) === outSign ? 'out' : 'in'; }
     }
     const merchant = String((descCol != null ? r[descCol] : '') || '').replace(/\s+/g, ' ').slice(0, 80);
     if (!date || !amount || !merchant) { skipped++; continue; }
-    lines.push({ date, merchant, amount: Math.round(amount * 100) / 100, direction, pending: false });
+    const line = { date, merchant, amount: Math.round(amount * 100) / 100, direction, pending: false };
+    const type = kindOf(merchant);
+    if (type) line.type = type;
+    lines.push(line);
   }
   if (rs.length > 3000) notes.push('Only the first 3000 lines were read.');
   if (skipped) notes.push(`${skipped} ${skipped === 1 ? 'row was' : 'rows were'} left out: no date, amount or description.`);

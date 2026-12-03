@@ -111,7 +111,7 @@ function money(v) {
 const iso = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return y >= 1990 && y <= 2100 && t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t.toISOString().slice(0, 10) : null; };
 // A real calendar day as YYYY-MM-DD, or null. A day written without its year is this year, or last year when that
 // would be after today.
-function day(v, today) {
+function day(v, today, forward) {
   if (v == null || typeof v === 'object') return null;
   const s = String(v).trim();
   let m = s.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:$|[T\s])/);
@@ -121,7 +121,10 @@ function day(v, today) {
   if (Number.isNaN(t.getTime())) return null;
   if (/\b(19|20)\d{2}\b/.test(s)) return iso(t.getFullYear(), t.getMonth() + 1, t.getDate());
   const y = Number(String(today).slice(0, 4));
+  const num = s.match(/(?:^|\D)(\d{1,2})(?:\D|$)/);
+  if (!num || Number(num[1]) !== t.getDate()) return null; // "Feb 30" rolled into March: not a day
   const d = iso(y, t.getMonth() + 1, t.getDate());
+  if (forward) return d && d < today ? iso(y + 1, t.getMonth() + 1, t.getDate()) : d;
   return d && d > today ? iso(y - 1, t.getMonth() + 1, t.getDate()) : d;
 }
 const four = (v) => { const d = v == null || typeof v === 'object' ? '' : String(v).replace(/\D/g, ''); return d.length >= 4 ? d.slice(-4) : null; };
@@ -148,7 +151,7 @@ function tidy(reading, today) {
   today = today || new Date().toLocaleDateString('en-CA');
   const accounts = list(r.accounts, 60).map((a) => ({
     name: words(a.name, 60), last4: four(a.last4), type: ACCOUNT_TYPES.has(a.type) ? a.type : 'other',
-    balance: money(a.balance), available: money(a.available), credit_limit: money(a.credit_limit), due_date: day(a.due_date, '9999-12-31'),
+    balance: money(a.balance), available: money(a.available), credit_limit: money(a.credit_limit), due_date: day(a.due_date, today, true),
     minimum_payment: money(a.minimum_payment), statement_balance: money(a.statement_balance), autopay: yes(a.autopay),
     loan_kind: words(a.loan_kind, 20), payment_amount: money(a.payment_amount), payment_frequency: words(a.payment_frequency, 20),
     interest_rate: (() => { const n = money(a.interest_rate); return n != null && n >= 0 && n <= 100 ? n : null; })(),
@@ -182,8 +185,18 @@ function tidy(reading, today) {
   if (!accounts.some((a) => a.type === 'credit_card' || a.type === 'loan')) {
     const cents = (n) => Math.round(Number(n) * 100);
     // Newest first (as bank apps list them): the upper line of a pair made the step. Oldest first: the lower one did.
-    const dated = lines.filter((l) => l.date), newestFirst = !dated.length || dated[0].date >= dated[dated.length - 1].date;
-    for (let i = 0; i + 1 < lines.length; i++) {
+    const dated = lines.filter((l) => l.date);
+    let newestFirst = !dated.length || dated[0].date >= dated[dated.length - 1].date, sure = !!dated.length && dated[0].date !== dated[dated.length - 1].date;
+    if (!sure) {
+      // Same day all the way down: the order is told by which way the balance steps fit the amounts.
+      const fit = (nf) => { let n = 0; for (let i = 0; i + 1 < lines.length; i++) { const a = lines[i], b = lines[i + 1];
+        if (a.balance_after == null || b.balance_after == null || a.amount == null || (a.account_name || '') !== (b.account_name || '')) continue;
+        const [l, step] = nf ? [a, a.balance_after - b.balance_after] : [b, b.balance_after - a.balance_after];
+        if (l.amount != null && cents(Math.abs(step)) === cents(Math.abs(l.amount))) n++; } return n; };
+      const nf = fit(true), of = fit(false);
+      if (nf !== of) { newestFirst = nf > of; sure = true; }
+    }
+    for (let i = 0; sure && i + 1 < lines.length; i++) {
       const a = lines[i], b = lines[i + 1];
       if (a.balance_after == null || b.balance_after == null || (a.account_name || '') !== (b.account_name || '')) continue;
       const [l, step] = newestFirst ? [a, a.balance_after - b.balance_after] : [b, b.balance_after - a.balance_after];
@@ -198,7 +211,7 @@ function tidy(reading, today) {
     kind, bank: words(r.bank, 40), accounts, lines,
     statement: st ? { account_name: words(st.account_name, 60), last4: four(st.last4), period_start: day(st.period_start, today), period_end: day(st.period_end, today), opening_balance: money(st.opening_balance), closing_balance: money(st.closing_balance) } : null,
     receipt: rc ? { merchant: words(rc.merchant, 120) || '', date: day(rc.date, today), total: money(rc.total), items: list(rc.items, 300).map((x) => ({ name: words(x.name, 120) || '', amount: money(x.amount) })) } : null,
-    bill: bl ? { payee: words(bl.payee, 60), amount: money(bl.amount), due_date: day(bl.due_date, '9999-12-31'), frequency: words(bl.frequency, 20) } : null,
+    bill: bl ? { payee: words(bl.payee, 60), amount: money(bl.amount), due_date: day(bl.due_date, today, true), frequency: words(bl.frequency, 20) } : null,
     credit_score: sc ? { bureau: words(sc.bureau, 40), score: money(sc.score), date: day(sc.date, today) } : null,
     tax_room: list(r.tax_room, 6).map((x) => ({ kind: String(words(x.kind, 8) || '').toUpperCase(), room: money(x.room), as_of: day(x.as_of, today) }))
       .filter((x, i, all) => ROOM_KINDS.has(x.kind) && x.room != null && x.as_of && all.findIndex((y) => y.kind === x.kind) === i),
@@ -458,13 +471,19 @@ function together(parts, all) {
 }
 
 function plan(reading, ctx, sourceId) {
-  const { bankAccounts, creditCards, transactions } = ctx;
+  const { bankAccounts, creditCards } = ctx;
+  let { transactions } = ctx;
   const all = [
     ...bankAccounts.map(a => ({ ...a, _type: 'bank_account' })),
     ...creditCards.map(c => ({ ...c, _type: 'credit_card' })),
   ];
   const today = ctx.today || new Date().toLocaleDateString('en-CA');
   reading = tidy(reading, today);
+  // What the app already has is loaded from a week before the earliest day the reading shows, however old that is.
+  if (typeof ctx.loadTxns === 'function') {
+    const days = [...reading.lines.map((l) => l.date), reading.statement && reading.statement.period_start].filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(String(d || ''))).sort();
+    if (days.length) { const f = new Date(days[0] + 'T00:00:00Z'); f.setUTCDate(f.getUTCDate() - 7); transactions = ctx.loadTxns(f.toISOString().slice(0, 10)); }
+  }
   if (reading.bank) reading = { ...reading, accounts: reading.accounts.map((a) => (a._bank ? a : { ...a, _bank: reading.bank })), lines: reading.lines.map((l) => (l._bank ? l : { ...l, _bank: reading.bank })) };
   const named = ctx.onlyAccount ? { reading: sameAccounts(reading), noted: null } : withNote(sameAccounts(reading), all, ctx.note);
   reading = named.reading;
@@ -489,12 +508,13 @@ function plan(reading, ctx, sourceId) {
       minimum_payment: Number(a.minimum_payment) > 0 ? Number(a.minimum_payment) : null,
       statement_balance: Number.isFinite(Number(a.statement_balance)) && a.statement_balance !== null ? Math.abs(Number(a.statement_balance)) : null,
       autopay: typeof a.autopay === 'boolean' ? a.autopay : null,
-      balance: a.balance == null || !Number.isFinite(Number(a.balance)) ? null : Math.round(Math.abs(Number(a.balance)) * 100) / 100 });
+      balance: a.balance == null || !Number.isFinite(Number(a.balance)) ? null : Math.round(Number(a.balance) * 100) / 100 });
   }
   const withDrafts = [...all, ...drafts];
   const only = ctx.onlyAccount ? ctx.onlyAccount : (reading.accounts || []).length === 1 ? resolveAccount(withDrafts, reading.accounts[0]) : (noted || (!(reading.accounts || []).length && drafts.length === 1 ? drafts[0] : null));
   const KINDS = new Set(['purchase', 'income', 'refund', 'card_payment', 'transfer', 'fee', 'interest']);
   const seen = new Map();
+  const claimed = new Set(); // saved or pending rows already taken by an earlier line: matching is one to one
   const lines = (reading.lines || []).map((l, i) => {
     const amount = Math.round(Math.abs(Number(l.amount)) * 100) / 100;
     // A line that names no account is on the one account the pictures show, unless its own picture is from another bank.
@@ -539,10 +559,11 @@ function plan(reading, ctx, sourceId) {
     if (!(amount > 0) || !/^\d{4}-\d{2}-\d{2}$/.test(String(l.date || ''))) { out.action = 'skip'; out.why = 'No clear amount or date'; return out; }
     if (!acct) { out.action = 'choose_account'; out.why = 'Choose which account this is'; }
     // Already recorded by hand (same account, amount, merchant, within a day): offered unticked.
-    const same = acct && transactions.find(t => t.status !== 'undone' && t.status !== 'deleted' && onAccount(t, acct.id)
+    const free = (t) => !claimed.has(String(t.id));
+    const same = acct && transactions.find(t => free(t) && t.status !== 'undone' && t.status !== 'deleted' && onAccount(t, acct.id)
       && sameMoney(t) && dayDiff(t.date, l.date) <= 1 && namedLike(t, l.merchant));
     const ids = [acct && acct.id, other && other.id].filter(Boolean).map(String);
-    const samePair = !same && (kind === 'card_payment' || kind === 'transfer') && ids.length && transactions.find(t => t.status !== 'undone' && t.status !== 'deleted'
+    const samePair = !same && (kind === 'card_payment' || kind === 'transfer') && ids.length && transactions.find(t => free(t) && t.status !== 'undone' && t.status !== 'deleted'
       && ['credit_card_payment', 'payment', 'loan_payment', 'transfer'].includes(t.type) && sameMoney(t) && dayDiff(t.date, l.date) <= 3
       && [t.payment_method_id, t.card_id, t.to_account_id, t.from_account_id].filter(Boolean).map(String).some(x => ids.includes(x)));
     if (samePair) { out.action = 'already'; out.existing_id = samePair.id; out.why = 'Looks already recorded from the other account'; }
@@ -554,7 +575,7 @@ function plan(reading, ctx, sourceId) {
       const table = acct._type === 'credit_card' ? 'credit_cards' : 'bank_accounts';
       const did = (t, id) => { let c = 0, seen = false; for (const x of [...(t._legs || []), ...(t.history_only || [])]) if (x && x.table === table && String(x.id) === String(id)) { c += Number(x.delta != null ? x.delta : x.amount) || 0; seen = true; } return seen ? c : null; };
       const up = (l.direction === 'in') === (acct._type !== 'credit_card');
-      const twin = transactions.find((t) => t.status !== 'undone' && t.status !== 'deleted' && t.payment_method === acct._type && t.payment_method_id != null && String(t.payment_method_id) !== String(acct.id)
+      const twin = transactions.find((t) => free(t) && t.status !== 'undone' && t.status !== 'deleted' && t.payment_method === acct._type && t.payment_method_id != null && String(t.payment_method_id) !== String(acct.id)
         && ['expense', 'income', 'refund'].includes(t.type) && sameMoney(t) && dayDiff(t.date, l.date) <= 1 && namedLike(t, l.merchant)
         && (() => { const d = did(t, t.payment_method_id); return d != null && d !== 0 && (d > 0) === up; })());
       const home = twin && all.find((a) => a._type === acct._type && String(a.id) === String(twin.payment_method_id));
@@ -563,7 +584,7 @@ function plan(reading, ctx, sourceId) {
     if (l._doubt) out.doubt = true;
     // A posted line whose pending version is recorded from an earlier screenshot (date may move a few days).
     if (out.action === 'record' && acct && !l.pending) {
-      const pend = transactions.find(t => t.pending && t.status === 'active' && String(t.payment_method_id) === String(acct.id)
+      const pend = transactions.find(t => free(t) && t.pending && t.status === 'active' && String(t.payment_method_id) === String(acct.id)
         && sameMoney(t) && namedLike(t, l.merchant) && dayDiff(t.date, l.date) <= 7);
       if (pend) { out.action = 'mark_posted'; out.existing_id = pend.id; out.why = 'Posts the pending line already recorded'; }
     }
@@ -571,16 +592,17 @@ function plan(reading, ctx, sourceId) {
     // was pumped): the posted line takes the place of the pending one instead of standing beside it. Only when one pending
     // line fits, and the new amount is between half of it and a third more.
     if (out.action === 'record' && acct && !l.pending && kind === 'purchase') {
-      const fits = transactions.filter(t => t.pending && t.status === 'active' && t.type === 'expense' && String(t.payment_method_id) === String(acct.id)
+      const fits = transactions.filter(t => free(t) && t.pending && t.status === 'active' && t.type === 'expense' && String(t.payment_method_id) === String(acct.id)
         && !sameMoney(t) && namedLike(t, l.merchant) && dayDiff(t.date, l.date) <= 7 && amount >= Number(t.amount) * 0.5 && amount <= Number(t.amount) * 1.35);
-      if (fits.length === 1) { out.replaces_id = fits[0].id; out.was_amount = Number(fits[0].amount); out.why = 'Takes the place of the pending line, which was for another amount'; }
+      if (fits.length === 1) { out.replaces_id = fits[0].id; out.was_amount = Number(fits[0].amount); out.why = 'Takes the place of the pending line, which was for another amount'; claimed.add(String(fits[0].id)); }
     }
+    if (out.existing_id != null && (out.action === 'already' || out.action === 'mark_posted')) claimed.add(String(out.existing_id));
     return out;
   });
   const balances = (reading.accounts || []).map(a => {
     const acct = resolveAccount(all, a);
     if (!acct || a.balance == null || !Number.isFinite(Number(a.balance))) return null;
-    const shown = Math.round(Math.abs(Number(a.balance)) * 100) / 100, has = Math.round(Number(acct.balance || 0) * 100) / 100;
+    const shown = Math.round(Number(a.balance) * 100) / 100, has = Math.round(Number(acct.balance || 0) * 100) / 100;
     // Every balance the screenshot shows is offered as a snapshot; the server works out any difference after the lines are saved.
     return { account: { type: acct._type, id: acct.id, name: acct.name }, shown, current: has, differs: shown !== has, snapshot_date: acct.snapshot_date || null, bank: a._bank || null, shown_name: a.name || null, src: a._src || null };
   }).filter(Boolean);
@@ -597,16 +619,20 @@ function plan(reading, ctx, sourceId) {
       .map(t => ({ id: t.id, date: t.date, description: t.description, amount: Number(t.amount), type: t.type })) : [];
     statement = { account: acct ? { type: acct._type, id: acct.id, name: acct.name } : null, period_start: st.period_start || null, period_end: st.period_end,
       opening_balance: Number.isFinite(Number(st.opening_balance)) ? Number(st.opening_balance) : null,
-      closing_balance: Number.isFinite(Number(st.closing_balance)) ? Math.abs(Number(st.closing_balance)) : null, not_on_statement: notOn };
+      closing_balance: Number.isFinite(Number(st.closing_balance)) ? Math.round(Number(st.closing_balance) * 100) / 100 : null, not_on_statement: notOn };
     // The proof that every line was read: the opening balance and the lines must give the closing balance.
     // For a card, what is owed goes up with charges and down with payments; for a bank account it is the other way round.
     const has = (v) => v != null && v !== '' && Number.isFinite(Number(v));
-    const read = lines.filter((l) => l.action !== 'skip');
+    // Only the statement account's own lines are added up (a combined statement shows other accounts too); a transfer
+    // to the statement account counts the other way round.
+    const sole = (reading.accounts || []).length <= 1;
+    const mine = (l) => (l.account ? !acct || String(l.account.id) === String(acct.id) : sole);
+    const read = lines.filter((l) => l.action !== 'skip' && mine(l));
     if (has(st.opening_balance) && has(st.closing_balance) && read.length) {
       const card = acct ? acct._type === 'credit_card' : (reading.accounts || []).some((a) => a.type === 'credit_card');
       const c = (n) => Math.round(Number(n) * 100);
       const moved = read.reduce((s, l) => s + (l.direction === 'in' ? 1 : -1) * c(l.amount), 0);
-      const open = card ? Math.abs(c(st.opening_balance)) : c(st.opening_balance), close = card ? Math.abs(c(st.closing_balance)) : c(st.closing_balance);
+      const open = c(st.opening_balance), close = c(st.closing_balance);
       const expected = card ? open - moved : open + moved;
       statement.check = { adds_up: expected === close, expected: expected / 100, off: (close - expected) / 100, lines: read.length };
     }
@@ -811,6 +837,7 @@ async function priced(p, ctx) {
     try {
       const r = await require('./fx').rate(ctx.db, l.original_currency, HOME, l.date);
       l.amount = require('./fx').convert(l.original_amount, r.rate); l.fx_rate = r.rate;
+      l.fx_estimated = true;
       l.fx_note = `${l.original_currency} ${l.original_amount.toFixed(2)} at ${r.rate} (${r.date}); the card may charge a little more`;
     } catch (e) { l.fx_note = `${l.original_currency} ${l.original_amount.toFixed(2)}: ${e.message}`; l.fx_failed = true; }
     delete l.needs_fx;

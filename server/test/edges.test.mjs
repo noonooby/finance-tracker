@@ -332,8 +332,9 @@ test('scan: a purchase in another currency that is already saved is recognised, 
   ] };
   const read = (lines) => reader.plan({ kind: 'transactions', accounts: [{ name: 'Visa', last4: '4321', type: 'credit_card' }], lines }, ctx, 'src').lines;
   const line = (more) => ({ date: '2026-11-21', merchant: 'AMAZON.COM', amount: 10, direction: 'out', type: 'purchase', currency: 'USD', ...more });
-  const [onlyUsd, both, otherAmount, otherCurrency, plain] = read([line({}), line({ amount: 14.3, original_amount: 10 }), line({ amount: 11 }), line({ currency: 'EUR' }),
-    { date: '2026-11-21', merchant: 'STEAM', amount: 10, direction: 'out', type: 'purchase' }]);
+  // Each picture is read on its own: matching is one to one, so two lines in one picture cannot both take the same saved row.
+  const [onlyUsd, both, otherAmount, otherCurrency, plain] = [line({}), line({ amount: 14.3, original_amount: 10 }), line({ amount: 11 }), line({ currency: 'EUR' }),
+    { date: '2026-11-21', merchant: 'STEAM', amount: 10, direction: 'out', type: 'purchase' }].map((l) => read([l])[0]);
   assert.deepEqual([onlyUsd.action, onlyUsd.existing_id], ['already', 't1']);        // shown only in USD
   assert.deepEqual([both.action, both.existing_id], ['already', 't1']);              // the card charged a little more than the day's rate
   assert.equal(otherAmount.action, 'record');                                         // a different purchase
