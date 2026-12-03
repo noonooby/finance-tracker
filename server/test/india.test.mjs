@@ -43,6 +43,21 @@ const file = {
   ],
 };
 
+test('india: the ledger marker region "india" and balance_basis "estimated" are taken as they are sent', () => {
+  const uid = userFor('india-marker@test.local');
+  importHistory(uid, { accounts: [
+    { key: 'acct-x', institution: 'Some bank', name: 'Savings x', kind: 'savings', currency: 'CAD', balance: 118.06, balance_date: '2026-12-02',
+      region: 'india', balance_basis: 'estimated', original_currency: 'INR', original_balance: 7000, balance_note: 'INR 7,000 at the Dec 2 close' },
+    { key: 'card-y', institution: 'Some bank', name: 'Card y', kind: 'credit_card', currency: 'CAD', balance: 5.34, balance_date: '2026-12-02', region: 'india', balance_basis: 'estimated' },
+  ], lines: [] });
+  const rows = (tbl) => db.prepare('SELECT data FROM rows WHERE tbl = ? AND user_id = ?').all(tbl, uid).map((r) => JSON.parse(r.data));
+  const sav = rows('bank_accounts').find((a) => a.external_key === 'acct-x');
+  assert.equal(sav.region, 'IN');
+  assert.equal(sav.balance_estimated, true);
+  assert.equal(sav.balance_note, 'INR 7,000 at the Dec 2 close');
+  assert.equal(rows('credit_cards').find((a) => a.external_key === 'card-y').region, 'IN');
+});
+
 test('india: accounts are marked on import, with the estimate and its note', () => {
   const uid = userFor('india@test.local');
   importHistory(uid, file);

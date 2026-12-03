@@ -38,7 +38,7 @@ const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 // The same merchant key as reader.js and the browser: letters only, card-processor prefixes removed.
 const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/[^a-z]/g, '').slice(0, 24);
 // India accounts: the ledger key, a name with (India), the bank's name, or a field the file sets.
-const inIndia = (a, key) => a.region === 'IN' || String(a.currency || '').toUpperCase() === 'INR' || /(^|-)india(-|$)/.test(key || '') || /\(india\)/i.test(a.name || '') || /\bidfc\b/i.test(a.institution || '');
+const inIndia = (a, key) => /^(in|india)$/i.test(String(a.region || '')) || String(a.original_currency || '').toUpperCase() === 'INR' || String(a.currency || '').toUpperCase() === 'INR' || /(^|-)india(-|$)/.test(key || '') || /\(india\)/i.test(a.name || '') || /\bidfc\b/i.test(a.institution || '');
 const { isDay, cents } = require('./days');
 const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.test(name) ? 'FHSA' : /\brrsp\b/i.test(name) ? 'RRSP' : /\blira\b/i.test(name) ? 'LIRA'
   : /crypto/i.test(name) ? 'Crypto' : /pension/i.test(name) ? 'Pension' : /non-registered|margin|brokerage/i.test(name) ? 'Brokerage' : 'Other');
@@ -89,7 +89,7 @@ function plan(file, uid, known, taken = new Set()) {
     // An account held in India is its own section: it is marked here, once, so no total has to guess from a name.
     if (inIndia(a, key)) Object.assign(v, { region: 'IN', home_currency: 'INR' });
     // A balance the file worked out (rupees at a rate) rather than read from the bank is an estimate, with its reason.
-    if (/^estimated/i.test(String(a.balance_source || '')) || a.estimated === true) Object.assign(v, { balance_estimated: true, balance_note: String(a.balance_source || 'Estimated').slice(0, 200) });
+    if (/^estimated/i.test(String(a.balance_source || '')) || a.estimated === true || String(a.balance_basis || '').toLowerCase() === 'estimated') Object.assign(v, { balance_estimated: true, balance_note: String(a.balance_note || a.balance_source || 'Estimated').slice(0, 200) });
     // What the ledger reckons now (the bank's balance with purchases seen in email but not yet on the statement) is kept beside the
     // balance the bank confirmed, and always as an estimate. It never replaces the confirmed balance.
     if (Number.isFinite(Number(a.estimated_balance)) && a.estimated_balance !== null && a.estimated_balance !== '') v.estimated_balance = cents(a.estimated_balance) / 100;
