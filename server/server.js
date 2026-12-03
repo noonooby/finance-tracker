@@ -1000,6 +1000,8 @@ function importHistory(uid, file, opts = {}) {
       // What the ledger saw of its due dates is a fact, not a setting: it follows the ledger even when the person changed the bill.
       const cur = selectRows(uid, { table: 'bills', filters: [['id', 'eq', b.id]], limit: 1 })[0];
       if (cur && b.ledger_dues && JSON.stringify(cur.ledger_dues || null) !== JSON.stringify(b.ledger_dues)) { keepBill({ ...cur, ledger_dues: b.ledger_dues }); out.bills_changed++; }
+      // Whether nothing is required (a planned amount) is also the ledger's fact.
+      if (cur && !!cur.planned !== !!b.planned) { keepBill({ ...selectRows(uid, { table: 'bills', filters: [['id', 'eq', b.id]], limit: 1 })[0], planned: !!b.planned }); out.bills_changed++; }
       const was = opts.replace && asBrought(b.id);
       if (!was || was.status !== 'active') continue;
       const next = { ...was, name: b.name, amount: b.amount, frequency: b.frequency, next_date: b.next_date, remind: b.remind, notes: b.notes, ...(b.ledger_dues ? { ledger_dues: b.ledger_dues } : {}),

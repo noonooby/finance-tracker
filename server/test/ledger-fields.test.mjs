@@ -76,3 +76,13 @@ test('ledger: a plan with a planned amount and nothing required is a planned bil
   assert.equal(b.planned, true);
   assert.match(b.notes, /Planned/);
 });
+
+test('ledger: a bill already here becomes planned when the file marks it so', () => {
+  const uid = S.userFor('planned-upd@test.local');
+  const f = (kind) => ({ accounts: [{ key: 'flex-2', institution: 'Flexiti', name: 'Flexiti 2', kind: 'loan', currency: 'CAD', balance: 900, balance_date: '2026-12-02' }], lines: [],
+    schedules: [{ id: 'flexiti-2', kind: 'bnpl', name: 'Flexiti two', payee: 'Flexiti', account: 'flex-2', amount: 100, amount_kind: kind, required: 0, every: 'monthly', next: '2026-12-09' }] });
+  S.importHistory(uid, f('fixed'));
+  S.importHistory(uid, f('planned'));
+  const b = S.db.prepare("SELECT data FROM rows WHERE tbl = 'bills' AND user_id = ?").all(uid).map((r) => JSON.parse(r.data)).find((x) => x.name === 'Flexiti two');
+  assert.equal(b.planned, true);
+});
