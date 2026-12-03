@@ -73,6 +73,8 @@ function differing(d, live, R = rulesNow()) {
     return held.every((ids) => mine.includes(ids.filter((x) => x !== S(one.id)).sort().join('|')));
   };
   for (const v of grp.values()) if (new Set(v.map((x) => (lineIds.get(x) || [x]).join())).size > 1 && new Set(v.map((x) => by.get(x).account)).size > 1 && !settledSplit(v)) v.forEach((x) => want.add(x));
+  // A row the ledger matched to a line typed here comes along, so that line can give way to it (importHistory, app_line).
+  for (const l of d.lines) if (l.app_line != null) want.add(S(l.id));
   // A row that is on no line yet comes along, with whatever it pairs with.
   for (const l of d.lines) if (!lineIds.has(S(l.id)) && Math.round(l.amount * 100)) want.add(S(l.id));
   const todo = [...want];

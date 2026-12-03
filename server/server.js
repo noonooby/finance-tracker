@@ -795,6 +795,25 @@ function importHistory(uid, file, opts = {}) {
   const taken = new Set(selectRows(uid, { table: 'bills', filters: [['status', 'eq', 'active']] }).map((x) => mk(String(x.key || '').replace(/^scan:/, ''))).filter(Boolean));
   const p = require('./history').plan(file, uid, new Map([...seenKind].map(([name, k]) => [name, k.inc > k.not])), taken);
   return tx(() => {
+    // A line typed here (or read from a picture) that the ledger matched to its own row for the same purchase (the file's line carries
+    // app_line, spec docs/specs/2026-12-03-typed-entry-reconciles-with-bank.md): the two become one line, the ledger's. The typed line is
+    // undone, so the money it moved goes back, and is marked merged_into; its note goes onto the ledger's line. Nothing else changes.
+    let reconciled = 0;
+    for (const l of file.lines || []) {
+      if (!l || l.app_line == null) continue;
+      const t = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(l.app_line)]], limit: 1 })[0];
+      if (!t || t.source === 'import' || t.status === 'undone' || t.status === 'deleted') continue;
+      const r = p.rows.find((x) => (Array.isArray(x.external_ids) && x.external_ids.length ? x.external_ids : [x.external_id]).map(String).includes(String(l.id)));
+      if (!r) continue;
+      reverseInner(uid, t.id, { remove: true });
+      const done = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(t.id)]], limit: 1 })[0];
+      db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...done, merged_into: r.id }), 'transactions', String(t.id), uid);
+      if (t.notes && !String(r.notes || '').includes(t.notes)) r.notes = [t.notes, r.notes].filter(Boolean).join(' · ');
+      const was = selectRows(uid, { table: 'transactions', filters: [['id', 'eq', String(r.id)]], limit: 1 })[0];
+      if (was && was.source === 'import' && !was.updated_at && was.status === 'active' && r.notes !== was.notes)
+        db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify({ ...was, notes: r.notes }), 'transactions', String(r.id), uid);
+      reconciled++;
+    }
     // Lines the ledger took back go in the same step as everything else, so a refused push changes nothing.
     // Only lines brought in from the ledger and not changed here, standing for nothing but withdrawn rows.
     if (opts.gone && opts.gone.size) {
@@ -1188,6 +1207,7 @@ function importHistory(uid, file, opts = {}) {
         out.lines++;
       }
     }
+    out.reconciled = reconciled;
     out.merged = mergeTwinCategories(uid);
     // What each merchant's category is follows the lines as they now are.
     const before = selectRows(uid, { table: 'category_rules' }).length;
@@ -1313,7 +1333,7 @@ function ledgerPush(req, b) {
   tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
-  return { batch, differed, withdrawn, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
+  return { batch, differed, withdrawn, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), reconciled: out.reconciled || 0, regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
     check: { ok: check.ok, differences: check.differences, ...(check.behind ? { behind: check.behind } : {}), ledger_rows: check.ledger_rows, lines: check.lines, added_since: check.added_since, changed_since: check.changed_since } };
 }
 
