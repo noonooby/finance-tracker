@@ -183,7 +183,7 @@ export async function importEditedTransactions(file, options = {}) {
         // Amount
         if (row.Amount !== undefined && Number(row.Amount) !== Number(original.amount)) {
           const amount = Number(row.Amount);
-          if (!Number.isFinite(amount) || amount < 0) {
+          if (!Number.isFinite(amount) || amount <= 0) {
             errors.push({ row: rowNum, id: row.ID, error: `Invalid amount: ${row.Amount}` });
             continue;
           }

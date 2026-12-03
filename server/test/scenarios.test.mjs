@@ -123,7 +123,7 @@ test('cash: spend, cannot go below zero', async () => {
   assert.equal(await cash(), 45);
   await assert.rejects(M.recordExpense({ amount: 50, source: CASH(), date: '2026-11-07' }, a), /more than (that|it can pay)|overdraft limit/);
   // The server keeps cash at zero or more even when the request carries no limit.
-  await assert.rejects(api('/api/money', { legs: [{ table: 'bank_accounts', id: cashAcct.id, delta: -500 }], rows: [] }), /more than (that|it can pay)|overdraft limit/);
+  await assert.rejects(api('/api/money', { legs: [{ table: 'bank_accounts', id: cashAcct.id, delta: -500 }], rows: [{ table: 'transactions', values: { type: 'expense', amount: 500, description: 'Too much' } }] }), /more than (that|it can pay)|overdraft limit/);
   // The old cash setting is gone as a way to move money.
   assert.throws(() => M.parseSource('cash_in_hand'), /Cash is an account now/);
 });
@@ -801,7 +801,7 @@ test('tables kept by the server cannot be written through a money step, and a re
   assert.equal(Number((await get('bank_accounts', acct.id)).balance), 100); // the money did not move in any refused step
   assert.deepEqual({ subs: await count('push_subscriptions'), snaps: await count('snapshots'), points: await count('balance_points') }, before);
   // An ordinary step with an ordinary update still works.
-  await api('/api/money', { legs: [leg], rows: [], updates: [{ table: 'bank_accounts', id: acct.id, values: { institution: 'Test Bank' } }] });
+  await api('/api/money', { legs: [leg], rows: [{ table: 'transactions', values: { type: 'expense', amount: 10, description: 'Guard test' } }], updates: [{ table: 'bank_accounts', id: acct.id, values: { institution: 'Test Bank' } }] });
   const after = await get('bank_accounts', acct.id);
   assert.deepEqual([Number(after.balance), after.institution], [90, 'Test Bank']);
 });

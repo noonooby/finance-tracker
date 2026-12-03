@@ -254,7 +254,7 @@ export const moveLines = (lines, to) => api('/api/lines/move', { moves: lines.ma
 // dated before it are kept as history and can't move today's balance again. Without apply a difference stays open to explain.
 const SNAP_TABLE = { bank_account: 'bank_accounts', credit_card: 'credit_cards', loan: 'loans', investment: 'investments', asset: 'assets' };
 export async function recordSnapshot({ target, value, date, source, apply = true, picture }) {
-  const n = Number(value);
+  const n = value == null || String(value).trim() === '' ? NaN : Number(value);
   if (!Number.isFinite(n)) throw new Error('Enter a number.');
   const { type, id } = parseSource(target);
   const where = { table: SNAP_TABLE[type], id };

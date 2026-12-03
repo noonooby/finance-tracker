@@ -7,7 +7,7 @@ import { server } from '../utils/server';
 import { formatCurrency, formatDate, generateId } from '../utils/helpers';
 import { loadPending, savePending, clearPending } from '../utils/pendingScan';
 import { useFinanceData } from '../hooks/useFinanceData';
-import { pickCategory } from '../utils/categoryRules';
+import { pickCategory, mkey } from '../utils/categoryRules';
 import { Progress } from './shared/ui';
 import { planHome, looksLikePlan, knownLender, loanFor, lineFor } from '../utils/cards';
 import { recordLoanPayment } from '../utils/money';
@@ -606,7 +606,7 @@ export default function ScreenshotImport({ bankAccounts = [], creditCards = [], 
     }
     for (const b of billDrafts.filter((x) => x.on && !billNeeds(x))) {
       try {
-        const { error: e } = await server.from('bills').insert({ key: `scan:${b.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-')}`, name: b.name.trim(), amount: Math.round((Number(b.amount) || 0) * 100) / 100, frequency: b.frequency || 'monthly', next_date: /^\d{4}-\d{2}-\d{2}$/.test(b.next_date || '') ? b.next_date : null,
+        const { error: e } = await server.from('bills').insert({ key: mkey(b.name), name: b.name.trim(), amount: Math.round((Number(b.amount) || 0) * 100) / 100, frequency: b.frequency || 'monthly', next_date: /^\d{4}-\d{2}-\d{2}$/.test(b.next_date || '') ? b.next_date : null,
           status: 'active', remind: true, source: 'scan' });
         if (e) throw new Error(e.message);
         result.created.push(b.name);

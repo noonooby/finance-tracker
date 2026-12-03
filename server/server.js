@@ -47,20 +47,22 @@ const SERVER_ONLY = new Set(['balance_points', 'snapshots', 'push_subscriptions'
 // The user's calendar day (balances are dated by it). APP_TZ defaults to Toronto, like the Telegram bot.
 const APP_TZ = process.env.APP_TZ || 'America/Toronto';
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: APP_TZ });
-// A real calendar day written YYYY-MM-DD (February 31st is not one).
-const isDay = (d) => {
-  if (typeof d !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
-  const [y, m, day] = d.split('-').map(Number);
-  const x = new Date(Date.UTC(y, m - 1, day));
-  return x.getUTCFullYear() === y && x.getUTCMonth() === m - 1 && x.getUTCDate() === day;
+// The last day a "not in the future" check accepts: tomorrow, so a phone already in the next day (India, say) can still
+// save its own today. It catches typos, never the person's own today.
+const futureLimit = () => { const [y, m, d] = today().split('-').map(Number); return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10); };
+// The day a request names: today when it names none, a real day when it does, and an error for a day that does not exist.
+const dayOrToday = (v) => {
+  if (v == null || v === '') return today();
+  if (!isDay(v)) fail(400, 'That date does not exist. Choose a real day.');
+  return v;
 };
+const { isDay, cents } = require('./days');
 
 class HttpError extends Error { constructor(s, m) { super(m); this.status = s; } }
 const fail = (s, m) => { throw new HttpError(s, m); };
 const tx = (fn) => { db.exec('BEGIN IMMEDIATE'); try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } };
 const now = () => new Date().toISOString();
 // Money is added up in whole cents so 0.1 + 0.2 stays 0.30.
-const cents = (v) => Math.round(Number(v || 0) * 100);
 const fromCents = (c) => c / 100;
 const COL = /^[a-z_][a-z0-9_]*$/;
 const col = (c) => { if (!COL.test(String(c))) fail(400, 'Unknown field: ' + c); return `json_extract(data, '$.${c}')`; };
@@ -135,7 +137,7 @@ function selectRows(uid, q) {
 // investment snapshots; the date tells the user how current each figure is.
 function stamp(uid, tbl, row, field, day) {
   if (!MONEY_FIELDS[tbl] || !MONEY_FIELDS[tbl].includes(field)) return row;
-  const d = isDay(day) ? day : today();
+  const d = dayOrToday(day);
   const acct = tbl;
   row.balance_as_of = d;
   db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ? AND user_id = ?').run(JSON.stringify(row), tbl, String(row.id), uid);
@@ -157,6 +159,7 @@ function clean(values) {
   for (const k of Object.keys(v)) if (typeof v[k] === 'string' && v[k].length >= 15 && !/(^|_)(id|key|at)$/.test(k)) v[k] = noCardNumbers(v[k]);
   delete v._legs; // only /api/money writes the record of what a transaction moved
   delete v._undo; // and the record of the plain fields it changed along the way
+  delete v.history_only; // and the record of the lines kept as history (a snapshot already counted them)
   return v;
 }
 // A purchase split across categories: 2 to 20 parts, each a positive amount, adding up to the purchase to the cent.
@@ -182,15 +185,30 @@ function checkBill(uid, b) {
   if (!(cents(b.amount) > 0)) fail(400, 'Enter the usual amount, above zero.');
   if (!BILL_FREQ.has(b.frequency)) fail(400, 'Choose how often the bill repeats.');
   if (!isDay(String(b.next_date || '').slice(0, 10))) fail(400, 'Choose the next due date.');
-  const twin = selectRows(uid, { table: 'bills', filters: [['key', 'eq', b.key], ['status', 'eq', 'active']] }).find((x) => String(x.id) !== String(b.id));
+  // A bill kept from a picture carries a 'scan:' key and a typed one the merchant's key: one merchant either way.
+  const { mkey } = require('./reader');
+  const norm = (k) => mkey(String(k || '').replace(/^scan:/, ''));
+  // A bill brought in from the ledger is compared by key only: its name may match a merchant the person tracks, and that must not stop a push.
+  const mine = new Set([norm(b.key), ...(b.source === 'import' ? [] : [mkey(b.name)])].filter((k) => k.length >= 3));
+  const twin = selectRows(uid, { table: 'bills', filters: [['status', 'eq', 'active']] })
+    .find((x) => String(x.id) !== String(b.id) && (x.key === b.key || mine.has(norm(x.key))));
   if (twin) fail(409, `${twin.name} is already tracked. Change that one instead.`);
 }
 // Figures on an account, card or loan are numbers: a balance may be below zero, the rest may not.
 const AMOUNTS = ['credit_limit', 'overdraft_limit', 'payment_amount', 'minimum_payment', 'interest_rate', 'annual_fee', 'autopay_fixed', 'principal'];
 // A transaction's date, however it is saved, is a real calendar day.
+// Only the day is kept (a time on it is dropped), so a line is always compared with a snapshot by its day.
 function checkWhen(v) {
   if (v.date == null || v.date === '') return;
-  if (!isDay(String(v.date).slice(0, 10))) fail(400, 'That date does not exist. Choose the day it happened.');
+  const d = String(v.date).slice(0, 10);
+  if (!isDay(d)) fail(400, 'That date does not exist. Choose the day it happened.');
+  v.date = d;
+}
+// An amount on a transaction written through the data API: a number above zero, kept in whole cents.
+function checkAmount(v) {
+  if (!('amount' in v)) return;
+  if (v.amount === '' || v.amount == null || !Number.isFinite(Number(v.amount)) || !(cents(v.amount) > 0)) fail(400, 'Enter an amount above zero.');
+  v.amount = fromCents(cents(v.amount));
 }
 // Percentages a person types (a card's rewards, a payment service's fee): a number from 0 to 10.
 function checkPercents(v) {
@@ -222,7 +240,7 @@ function checkScore(s) {
   if (!Number.isInteger(n) || n < 300 || n > 900) fail(400, 'A credit score is a whole number from 300 to 900.');
   const d = String(s.date || '').slice(0, 10);
   if (!isDay(d)) fail(400, 'Choose the day you checked it.');
-  if (d > today()) fail(400, 'That day has not come yet.');
+  if (d > futureLimit()) fail(400, 'That day has not come yet.');
 }
 function checkFigures(tbl, v) {
   if (!MONEY_FIELDS[tbl]) return;
@@ -276,7 +294,7 @@ function checkCategory(uid, c) {
 }
 function insertRow(uid, tbl, values, upsertOn) {
   const v = clean(values);
-  if (tbl === 'transactions') { checkSplits(v); checkWhen(v); }
+  if (tbl === 'transactions') { checkAmount(v); checkSplits(v); checkWhen(v); }
   v.user_id = uid;
   if (tbl === 'categories') checkCategory(uid, v);
   if (tbl === 'income_schedules') checkSchedule(v);
@@ -341,6 +359,7 @@ function learnCategory(uid, t) {
 function updateRows(uid, tbl, filters, values, orGroups) {
   const v = clean(values); delete v.user_id; delete v.id;
   checkFigures(tbl, v);
+  if (tbl === 'transactions') { checkAmount(v); if ('date' in v) checkWhen(v); }
   const out = [];
   // A plain edit that sets a balance is the user stating the figure (opening balance or a correction from the edit form).
   // Purchases, payments, income and transfers change balances only through /api/money.
@@ -358,7 +377,6 @@ function updateRows(uid, tbl, filters, values, orGroups) {
     if (r._legs) n._legs = r._legs;
     if (r._undo) n._undo = r._undo;
     if (tbl === 'transactions' && ('splits' in v || 'amount' in v)) checkSplits(n);
-    if (tbl === 'transactions' && 'date' in v) checkWhen(v);
     // A transaction that moved money keeps its amount, kind and account in a plain edit: the balances it moved would no
     // longer match. Undoing it (which puts the money back) and recording it again is the way to change those.
     if (tbl === 'transactions' && Array.isArray(r._legs) && r._legs.length && r.status !== 'undone' && r.status !== 'deleted') {
@@ -412,6 +430,10 @@ function runQuery(uid, q) {
   if (!TABLES.has(q.table)) fail(400, 'Unknown table');
   if (q.action !== 'select') mayWrite(q.table);
   const filters = q.filters || [], orG = q.or || [];
+  const scalar = (x) => x === null || ['string', 'number', 'boolean'].includes(typeof x);
+  const okFilter = (f) => Array.isArray(f) && f.length >= 2 && f.length <= 3 && typeof f[0] === 'string' && typeof f[1] === 'string' && (f[1] === 'in' ? Array.isArray(f[2]) && f[2].every(scalar) : f[1] === 'contains' || scalar(f[2]));
+  if (!Array.isArray(filters) || !Array.isArray(orG) || !filters.every(okFilter) || !orG.every((g) => Array.isArray(g) && g.every(okFilter))
+    || (q.order != null && (!Array.isArray(q.order) || !q.order.every((o) => Array.isArray(o) && typeof o[0] === 'string')))) fail(400, 'That request is not valid.');
   switch (q.action) {
     case 'select': {
       if (q.head) { const [w, a] = where(uid, q.table, filters, orG); return { data: null, count: db.prepare(`SELECT COUNT(*) n FROM rows WHERE ${w}`).get(...a).n }; }
@@ -445,8 +467,9 @@ function legTarget(uid, l) {
 // A confirmed snapshot (the balance you saw on a given day) already includes every line dated before it.
 // Such a line is kept as history and does not move the balance again. A line on the snapshot's own day counts
 // only when it says it was part of that snapshot (in_snapshot); anything you add for today by hand still counts.
-const coveredBySnapshot = (r, line) => !!(line && isDay(line.date) && isDay(r.snapshot_date) && line.type !== 'adjustment'
-  && (line.date < r.snapshot_date || (line.date === r.snapshot_date && line.in_snapshot)));
+// A snapshot dated after today (stored before that was refused) covers nothing: it would freeze the balance.
+const coveredBySnapshot = (r, line) => { const d = line && String(line.date || '').slice(0, 10); return !!(line && isDay(d) && isDay(r.snapshot_date) && r.snapshot_date <= futureLimit() && line.type !== 'adjustment'
+  && (d < r.snapshot_date || (d === r.snapshot_date && line.in_snapshot))); };
 const isCash = (table, r) => table === 'bank_accounts' && r && r.account_type === 'cash';
 // How low a balance may go when money leaves it, worked out here from the account as it is now (never from what the
 // browser sent): a bank account stops at zero or at its overdraft limit, cash and a gift card at zero, and a loan or an
@@ -490,10 +513,10 @@ function applyLegs(uid, legs, line, opts = {}) {
       delta = -(pay - interest);
     }
     const after = before + delta;
-    // Cash can't go below zero, whatever the browser sent; only a stated balance (adjustment) may set it.
-    // In a money step the limit is the server's own; a stated balance (adjustment) and an undo are not held to it.
+    // In a money step the limit is the server's own (cash stops at zero, whatever the browser sent); a stated balance
+    // (adjustment), an undo and a move of a line are not held to it.
     const own = opts.limits && delta < 0 && !(line && line.type === 'adjustment') ? lowest(l.table, r) : null;
-    const floor = own != null ? own : isCash(l.table, r) && delta < 0 && !(line && line.type === 'adjustment') ? Math.max(Number(l.floor ?? 0), 0) : l.floor;
+    const floor = own != null ? own : l.floor;
     // A line read from a picture or a statement already happened at the bank, so it is never refused for lack of money:
     // the balance in the app was behind, and the next balance read from a picture puts it right.
     const happened = !!(line && line.from_screenshot) && l.table !== 'loans';
@@ -511,7 +534,11 @@ function applyLegs(uid, legs, line, opts = {}) {
   }
   return done;
 }
+const isObj = (x) => x && typeof x === 'object' && !Array.isArray(x);
 function money(uid, b) {
+  if (!isObj(b)) fail(400, 'That request is not valid.');
+  for (const f of ['legs', 'rows', 'updates', 'replace']) if (b[f] != null && !Array.isArray(b[f])) fail(400, 'That request is not valid.');
+  if ((b.legs || []).some((l) => !isObj(l)) || (b.rows || []).some((x) => !isObj(x) || !isObj(x.values)) || (b.updates || []).some((u) => !isObj(u))) fail(400, 'That request is not valid.');
   const key = b.key ? String(b.key).slice(0, 200) : null;
   return tx(() => {
     if (key) {
@@ -528,8 +555,14 @@ function money(uid, b) {
       if (!Number.isFinite(Number(line.amount)) || !(cents(line.amount) > 0)) fail(400, 'Enter an amount above zero.');
       if (line.date == null || line.date === '') line.date = today();
       else if (!isDay(String(line.date).slice(0, 10))) fail(400, 'That date does not exist. Choose the day it happened.');
+      else line.date = String(line.date).slice(0, 10);
+      line.amount = fromCents(cents(line.amount));
+      // The step's own record: always live, never already undone.
+      line.status = 'active'; line.undone_at = null;
     }
     const legs = applyLegs(uid, b.legs, line, { limits: true });
+    // Money moves only with the line that records it (undo works from that line); the whole step is refused otherwise.
+    if (!line && legs.length) fail(400, 'A payment that moves money needs its line. Record it as a transaction.');
     const rows = (b.rows || []).map(({ table, values }) => {
       const v = insertRow(uid, table, values);
       const split = legs.find(x => x.interest != null);
@@ -752,8 +785,20 @@ function importHistory(uid, file, opts = {}) {
     if (t.type === 'income') k.inc++; else k.not++;
     seenKind.set(t.ledger_category, k);
   }
-  const p = require('./history').plan(file, uid, new Map([...seenKind].map(([name, k]) => [name, k.inc > k.not])));
+  // Merchants the person already tracks: a bill from the file never takes one of their keys (it is tied to a merchant later).
+  const { mkey: mk } = require('./reader');
+  const taken = new Set(selectRows(uid, { table: 'bills', filters: [['status', 'eq', 'active']] }).map((x) => mk(String(x.key || '').replace(/^scan:/, ''))).filter(Boolean));
+  const p = require('./history').plan(file, uid, new Map([...seenKind].map(([name, k]) => [name, k.inc > k.not])), taken);
   return tx(() => {
+    // Lines the ledger took back go in the same step as everything else, so a refused push changes nothing.
+    // Only lines brought in from the ledger and not changed here, standing for nothing but withdrawn rows.
+    if (opts.gone && opts.gone.size) {
+      for (const t of selectRows(uid, { table: 'transactions' })) {
+        if (t.source !== 'import' || t.updated_at || t.status !== 'active') continue;
+        const ids = (Array.isArray(t.external_ids) && t.external_ids.length ? t.external_ids : [t.external_id]).map(String);
+        if (ids.length && ids.every((x) => opts.gone.has(x))) { db.prepare('DELETE FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').run('transactions', String(t.id), uid); opts.withdrawn = (opts.withdrawn || 0) + 1; }
+      }
+    }
     const has = (tbl, id) => !!db.prepare('SELECT 1 FROM rows WHERE tbl = ? AND id = ?').get(tbl, String(id));
     const put = db.prepare('INSERT INTO rows (tbl, id, user_id, data) VALUES (?,?,?,?)');
     const out = { accounts: 0, filled: 0, assets: 0, bills: 0, bills_changed: 0, pay: 0, replaced: 0, regrouped: 0, kept_shape: 0, skipped: 0, kept_yours: 0, categories: 0, lines: 0, already: 0, rules: 0, kinds: p.counts, problems: p.problems };
@@ -1078,15 +1123,10 @@ function ledgerPush(req, b) {
   // brought in from the ledger and not changed here, standing for nothing but such rows, and never a row the file still has.
   const keep = new Set(b.lines.map((l) => String(l.id)));
   const gone = new Set((Array.isArray(b.withdrawn) ? b.withdrawn : []).slice(0, 500).map(String).filter((x) => !keep.has(x)));
-  let withdrawn = 0;
-  if (gone.size) tx(() => {
-    for (const t of selectRows(uid, { table: 'transactions' })) {
-      if (t.source !== 'import' || t.updated_at || t.status !== 'active') continue;
-      const ids = (Array.isArray(t.external_ids) && t.external_ids.length ? t.external_ids : [t.external_id]).map(String);
-      if (ids.length && ids.every((x) => gone.has(x))) { db.prepare('DELETE FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').run('transactions', String(t.id), uid); withdrawn++; }
-    }
-  });
-  const out = importHistory(uid, file, { replace: true, addNew: true, gone });
+  // The withdrawn lines are taken out inside the same step as the new rows: a refused push leaves everything as it was.
+  const opts = { replace: true, addNew: true, gone };
+  const out = importHistory(uid, file, opts);
+  const withdrawn = opts.withdrawn || 0;
   tx(() => { mergeTwinCategories(uid); relearn(uid); dropEmptyImported(uid); });
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
@@ -1166,9 +1206,10 @@ function balanceAt(uid, table, id, day) {
 }
 function snapshot(uid, b) {
   return tx(() => {
-    const day = isDay(b.date) ? b.date : today();
+    const day = dayOrToday(b.date);
+    if (day > futureLimit()) fail(400, 'A balance cannot be dated in the future.');
+    if (b.value == null || String(b.value).trim() === '' || !Number.isFinite(Number(b.value))) fail(400, 'Enter a number');
     let value = cents(b.value);
-    if (!Number.isFinite(value)) fail(400, 'Enter a number');
     const seen = value;
     const { r, field } = legTarget(uid, { table: b.table, id: b.id });
     const current = cents(r[field]);
@@ -1462,6 +1503,11 @@ function restoreRows(uid, table, list) {
       checkSplits(v);
       if (Array.isArray(legs)) v._legs = legs.filter((l) => l && MONEY_FIELDS[l.table] && Number.isFinite(Number(l.delta)))
         .map((l) => ({ table: l.table, id: l.id, field: MONEY_FIELDS[l.table].includes(l.field) ? l.field : MONEY_FIELDS[l.table][0], delta: Number(l.delta) }));
+    }
+    // The lines kept as history (a snapshot already counted them) are kept, re-checked the same way as the legs.
+    if (table === 'transactions' && Array.isArray(raw.history_only)) {
+      const hist = raw.history_only.filter((h) => h && MONEY_FIELDS[h.table] && Number.isFinite(Number(h.amount))).map((h) => ({ table: h.table, id: h.id, amount: Number(h.amount) }));
+      if (hist.length) v.history_only = hist;
     }
     // The plain fields a payment changed (see _undo in the money step), so undo still puts them back after a restore.
     if (table === 'transactions' && Array.isArray(undo)) {

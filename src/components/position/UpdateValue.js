@@ -15,6 +15,7 @@ export default function UpdateValue({ line, signed, accounts, onDone }) {
   }
   const save = async (e) => {
     e.preventDefault();
+    if (String(value).trim() === '') { showToast.error('Enter a number.'); return; }
     setBusy(true);
     try {
       const type = TARGET[line.kind];

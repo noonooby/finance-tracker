@@ -39,8 +39,7 @@ const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').re
 const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/[^a-z]/g, '').slice(0, 24);
 // India accounts: the ledger key, a name with (India), the bank's name, or a field the file sets.
 const inIndia = (a, key) => a.region === 'IN' || String(a.currency || '').toUpperCase() === 'INR' || /(^|-)india(-|$)/.test(key || '') || /\(india\)/i.test(a.name || '') || /\bidfc\b/i.test(a.institution || '');
-const cents = (v) => Math.round(Number(v || 0) * 100);
-const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
+const { isDay, cents } = require('./days');
 const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.test(name) ? 'FHSA' : /\b(rrsp|lira)\b/i.test(name) ? 'RRSP'
   : /crypto/i.test(name) ? 'Crypto' : /pension/i.test(name) ? 'Pension' : /non-registered|margin|brokerage/i.test(name) ? 'Brokerage' : 'Other');
 
@@ -64,7 +63,7 @@ function refundDays(file) {
   return file;
 }
 
-function plan(file, uid, known) {
+function plan(file, uid, known, taken = new Set()) {
   refundDays(file);
   const u8 = String(uid).slice(0, 8), problems = [], accounts = [], byKey = new Map();
   if (!file || !Array.isArray(file.accounts) || !Array.isArray(file.lines)) throw new Error('The file needs accounts and lines.');
@@ -303,7 +302,7 @@ function plan(file, uid, known) {
     const seenKeys = new Map();
     if (want.length >= 4) for (const r of rows) if (r.type === 'expense' && r.date >= since) { const k = mkey(r.description); if (k.startsWith(want)) seenKeys.set(k, (seenKeys.get(k) || 0) + 1); }
     const best = [...seenKeys].sort((x, y) => y[1] - x[1])[0];
-    const key = best && !bills.some((b) => b.key === best[0]) ? best[0] : `import:${slug(s.id)}`;
+    const key = best && !bills.some((b) => b.key === best[0]) && !taken.has(best[0]) ? best[0] : `import:${slug(s.id)}`;
     // A bill charged to a card is paid when the card is paid: it is tied to that card, so it is not counted as money leaving the bank again.
     const paidBy = String(s.pay_from || '').toLowerCase();
     // The account the file names as paying it comes first. One that only adds to what is owed (interest on a line of credit) is tied to that loan.
