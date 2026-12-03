@@ -58,6 +58,17 @@ test('india: the ledger marker region "india" and balance_basis "estimated" are 
   assert.equal(rows('credit_cards').find((a) => a.external_key === 'card-y').region, 'IN');
 });
 
+test('india: an estimated balance corrected for the same day (new rate) replaces the earlier figure', () => {
+  const uid = userFor('india-rerate@test.local');
+  const acct = (balance, rate_date) => ({ key: 'acct-r', institution: 'Some bank', name: 'Savings r', kind: 'savings', currency: 'CAD', balance, balance_date: '2026-12-02',
+    region: 'india', balance_basis: 'estimated', original_currency: 'INR', original_balance: 7000, rate_date });
+  const line = { id: 'r1', date: '2026-12-01', account: 'acct-r', description: 'SHOP', amount: -1, currency: 'CAD', category: 'Groceries' };
+  importHistory(uid, { accounts: [acct(111.83, '2026-12-02')], lines: [line] });
+  importHistory(uid, { accounts: [acct(113.07, '2026-12-02')], lines: [line] });
+  const rows = (tbl) => db.prepare('SELECT data FROM rows WHERE tbl = ? AND user_id = ?').all(tbl, uid).map((r) => JSON.parse(r.data));
+  assert.equal(Number(rows('bank_accounts').find((a) => a.external_key === 'acct-r').balance), 113.07);
+});
+
 test('india: accounts are marked on import, with the estimate and its note', () => {
   const uid = userFor('india@test.local');
   importHistory(uid, file);

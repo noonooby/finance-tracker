@@ -885,6 +885,10 @@ function importHistory(uid, file, opts = {}) {
       if (a.table === 'credit_cards' && 'next_estimate' in a.values && JSON.stringify(a.values.next_estimate) !== JSON.stringify(was.next_estimate ?? null)) add.next_estimate = a.values.next_estimate;
       // The India marker and the estimate flag follow the file (they are not edited by hand).
       for (const k of ['region', 'home_currency', 'balance_estimated', 'balance_note', 'estimated_balance', 'pending_from_email']) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
+      // An estimated balance (converted at a day's rate) is the file's own figure, never typed here: a corrected figure for the
+      // same day (the rate settled to the close) replaces the earlier one.
+      if (was.source === 'import' && a.values.balance_estimated === true && a.values.balance != null && a.values.balance_as_of && a.values.balance_as_of === was.balance_as_of
+        && Math.round(Number(a.values.balance) * 100) !== Math.round(Number(was.balance) * 100)) Object.assign(add, { balance: a.values.balance, ...(was.file_balance != null ? { file_balance: a.values.balance } : {}) });
       // The file no longer reckoning an estimate clears it here.
       for (const k of ['estimated_balance', 'pending_from_email']) if (a.values[k] === undefined && was.source === 'import' && was[k] != null) add[k] = null;
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
