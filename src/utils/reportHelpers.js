@@ -1,4 +1,4 @@
-import { categoryParts, spendingSign, isCardPayment, isPayment, countDay } from './spending';
+import { inDollars, categoryParts, spendingSign, isCardPayment, isPayment, countDay } from './spending';
 /**
  * Report Helpers
  * Data processing and aggregation utilities for reports
@@ -93,6 +93,7 @@ export const calculateSummary = (transactions) => {
   transactions.forEach(t => {
     const amount = Number(t.amount) || 0;
     
+    if (!inDollars(t)) return;
     if (t.type === 'income') {
       summary.totalIncome += amount;
     } else if (spendingSign(t)) {
@@ -275,7 +276,7 @@ export const groupByTimePeriod = (transactions, period = 'daily') => {
 
     const amount = Number(t.amount) || 0;
     
-    if (t.type === 'income') {
+    if (t.type === 'income' && inDollars(t)) {
       grouped[key].income += amount;
     } else if (spendingSign(t)) {
       grouped[key].expenses += spendingSign(t) * amount;

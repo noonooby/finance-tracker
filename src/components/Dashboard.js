@@ -264,7 +264,7 @@ export default function Dashboard() {
           {(p.investments > 0 || (d.assets || []).length > 0) && (
             <Row onClick={() => navigate('/investments')}>
               <span className="flex-1 text-sm">Investments and property</span>
-              <span className="text-sm font-semibold tabular-nums">{formatCurrency(p.totalHave - p.liquid - (p.have.filter((x) => x.kind === 'gift_card' || x.kind === 'card_credit').reduce((s, x) => s + x.value, 0)))}</span>
+              <span className="text-sm font-semibold tabular-nums">{formatCurrency(p.totalHave - p.indiaHave - p.liquid - (p.have.filter((x) => x.kind === 'gift_card' || x.kind === 'card_credit').reduce((s, x) => s + x.value, 0)))}</span>
               <ChevronRight size={16} className="text-muted" aria-hidden="true" />
             </Row>
           )}

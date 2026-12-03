@@ -833,6 +833,8 @@ function importHistory(uid, file, opts = {}) {
         for (const k of PAID_KEYS) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
       if (a.table === 'credit_cards' && 'next_estimate' in a.values && JSON.stringify(a.values.next_estimate) !== JSON.stringify(was.next_estimate ?? null)) add.next_estimate = a.values.next_estimate;
+      // The India marker and the estimate flag follow the file (they are not edited by hand).
+      for (const k of ['region', 'home_currency', 'balance_estimated', 'balance_note']) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }

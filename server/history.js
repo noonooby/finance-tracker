@@ -37,6 +37,8 @@ const OUTSIDE = { method: 'outside', id: null, name: 'An account not in the app'
 const slug = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 // The same merchant key as reader.js and the browser: letters only, card-processor prefixes removed.
 const mkey = (m) => String(m || '').toLowerCase().replace(/^(sq|sp|tst|klarna|paypal|pp)\s*\*\s*/, '').replace(/[^a-z]/g, '').slice(0, 24);
+// India accounts: the ledger key, a name with (India), the bank's name, or a field the file sets.
+const inIndia = (a, key) => a.region === 'IN' || String(a.currency || '').toUpperCase() === 'INR' || /(^|-)india(-|$)/.test(key || '') || /\(india\)/i.test(a.name || '') || /\bidfc\b/i.test(a.institution || '');
 const cents = (v) => Math.round(Number(v || 0) * 100);
 const isDay = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d) && !Number.isNaN(Date.parse(d + 'T00:00:00Z'));
 const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.test(name) ? 'FHSA' : /\b(rrsp|lira)\b/i.test(name) ? 'RRSP'
@@ -85,6 +87,10 @@ function plan(file, uid, known) {
       ...(a.autopay != null ? { autopay: !!a.autopay } : {}),
       // Where the file got a balance it keeps without lines (a plan's open instalments, a lender's schedule).
       ...(a.balance_source ? { balance_source: String(a.balance_source).slice(0, 200) } : {}) };
+    // An account held in India is its own section: it is marked here, once, so no total has to guess from a name.
+    if (inIndia(a, key)) Object.assign(v, { region: 'IN', home_currency: 'INR' });
+    // A balance the file worked out (rupees at a rate) rather than read from the bank is an estimate, with its reason.
+    if (/^estimated/i.test(String(a.balance_source || '')) || a.estimated === true) Object.assign(v, { balance_estimated: true, balance_note: String(a.balance_source || 'Estimated').slice(0, 200) });
     if (table === 'bank_accounts') v.account_type = kind === 'savings' ? 'savings' : kind === 'cash' ? 'cash' : 'checking';
     if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null,
       ...(Number(a.rate) > 0 ? { interest_rate: Number(a.rate), file_rate: Number(a.rate) } : {}) });
@@ -165,7 +171,7 @@ function plan(file, uid, known) {
   const row = (first, ids, values) => {
     const v = { id: `h_${first.id}_${u8}`, status: 'active', undone_at: null, date: first.date, source: 'import', external_id: first.id,
       ...(ids.length > 1 ? { external_ids: ids } : {}), ledger_category: first.category || null, in_snapshot: true, created_at: `${first.date}T12:00:00.000Z`,
-      ...(first.currency && first.currency !== 'CAD' ? { currency: String(first.currency).slice(0, 3) } : {}), ...(first.texts ? { texts: first.texts } : {}), ...values };
+      ...(first.currency && first.currency !== 'CAD' ? { currency: String(first.currency).slice(0, 3) } : {}), ...(first.a && first.a.values.region === 'IN' ? { region: 'IN' } : {}), ...(first.texts ? { texts: first.texts } : {}), ...values };
     // What the file notes about any of the line's rows (which instalment it was, say) is kept under the line.
     const said = [...new Set(ids.map((x) => noteOf.get(String(x))).filter(Boolean))];
     if (said.length) v.notes = [v.notes, ...said].filter(Boolean).join(' · ').slice(0, 300);

@@ -13,6 +13,7 @@ import TransferForm from './bank-accounts/TransferForm';
 import { Card, Section, Button, EmptyState, Hint, Num } from './shared/ui';
 import { Issues } from './shared/Issues';
 import { isLine, lineTerms, keptTotal } from '../utils/accounts';
+import { isCanadian, isIndia } from '../utils/finance';
 
 const NO_BANK = 'Other accounts';
 const LINKS = [['/cards', 'Cards'], ['/investments', 'Investments'], ['/loans', 'Loans'], ['/holdings', 'Everything you hold'], ['/position', 'Where you stand'], ['/transactions', 'Activity']];
@@ -21,7 +22,7 @@ export default function BankAccounts({ bankAccounts, loans, creditCards, onUpdat
   const a = useBankAccountActions({ bankAccounts, loans, onUpdate });
   const { investments = [] } = useFinanceData();
   const creditLines = useMemo(() => (loans || []).filter((l) => !l.on_card_id && isLine(l)).map((l) => ({ id: l.id, name: l.name, ...lineTerms(l, investments) })), [loans, investments]);
-  const kept = keptTotal(bankAccounts);
+  const kept = keptTotal(bankAccounts.filter(isCanadian));
   const navigate = useNavigate();
   const { transactions = [], loadAllData } = useFinanceData();
   const accountRefs = useRef({});
@@ -38,7 +39,8 @@ export default function BankAccounts({ bankAccounts, loans, creditCards, onUpdat
     return () => clearTimeout(timer);
   }, [focusTarget, onClearFocus]);
 
-  const total = sumBalances(bankAccounts);
+  const total = sumBalances(bankAccounts.filter(isCanadian));
+  const indiaAccounts = bankAccounts.filter(isIndia);
   const groups = Object.entries(a.groupedAccounts).sort(([x], [y]) => (x === NO_BANK) - (y === NO_BANK) || x.localeCompare(y));
   const banks = groups.filter(([name]) => name !== NO_BANK).length;
   const ids = new Set(bankAccounts.map((x) => String(x.id)));
@@ -66,6 +68,9 @@ export default function BankAccounts({ bankAccounts, loans, creditCards, onUpdat
               {formatCurrency(total - kept)} to spend · {formatCurrency(kept)} kept so a monthly fee is not charged
               <Hint label="About money kept">Some accounts charge no monthly fee while a set amount stays in them. That amount is yours and counts in what you have, but spending it brings the fee back, so it is left out of what you can spend. Open the account to change this.</Hint>
             </div>
+          )}
+          {indiaAccounts.length > 0 && (
+            <div className="text-xs text-muted mt-1">India, kept apart (estimated, in Canadian dollars): {indiaAccounts.map((x) => `${x.name} ${formatCurrency(Number(x.balance) || 0)}${x.balance_note ? ` (${x.balance_note})` : ''}`).join(' · ')}</div>
           )}
           <div className="text-xs text-muted">{bankAccounts.length === 1 ? 'One account' : `${bankAccounts.length} accounts`}{banks > 0 ? ` at ${banks === 1 ? 'one bank' : `${banks} banks`}` : ''}</div>
         </div>
@@ -106,7 +111,7 @@ export default function BankAccounts({ bankAccounts, loans, creditCards, onUpdat
                   <span className="text-xs text-muted shrink-0">{accounts.length}</span>
                 </span>
                 <span className="flex items-center gap-2 shrink-0 text-sm font-medium tabular-nums">
-                  {formatCurrency(sumBalances(accounts))}
+                  {formatCurrency(sumBalances(accounts.filter(isCanadian)))}
                   <ChevronDown size={16} aria-hidden="true" className={`text-muted transition-transform ${shut ? '' : 'rotate-180'}`} />
                 </span>
               </button>

@@ -18,6 +18,7 @@ function facts(ctx) {
     // A refund tied to its purchase counts in the purchase's month.
     const m = month(t.counts_on || t.date);
     if (!(m in spending)) continue;
+    if (t.region || (t.currency && String(t.currency).toUpperCase() !== 'CAD')) continue;
     if (t.type === 'income') income[m] = r2(income[m] + Number(t.amount));
     const sign = t.gift_card_id ? 0 : t.type === 'expense' ? 1 : t.type === 'refund' ? -1 : 0;
     if (!sign) continue;

@@ -1,7 +1,7 @@
 // Savings goals, bill price changes and the credit score log: worked out from what is already recorded. Nothing here moves money.
 import { mkey, brandWords, brandName } from './categoryRules';
 import { programRate } from './cards';
-import { countDay } from './spending';
+import { countDay, inDollars } from './spending';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const parse = (v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -252,6 +252,7 @@ export function yearSummary(transactions, year) {
   const add = (map, k, v) => map.set(k, (map.get(k) || 0) + v);
   for (const t of lines) {
     const a = Number(t.amount) || 0;
+    if (!inDollars(t)) continue;
     // Money in is listed by where it comes from: the pay it belongs to, else its category, else who paid it, without the
     // bank's wording in front ("Deposit Aft", "EFT Deposit from") that would list one payer several times.
     if (t.type === 'income') add(inc, String(t.income_source || t.category_name || brandName(brandWords(String(t.description || '').replace(/^\s*((eft|aft)\s+)?(payroll\s+)?deposit(\s+(aft|eft|e-?transfer))?(\s+from)?:?\s+/i, ''))) || t.description || 'Other').replace(/ \(from schedule\)$/, ''), a);

@@ -7,7 +7,7 @@ import { formatCurrency, formatDate } from '../utils/helpers';
 import UpdateValue from './position/UpdateValue';
 import Checks from './position/Checks';
 
-const KIND = { bank: 'Bank', cash: 'Cash', card: 'Credit card', card_credit: 'Card credit', gift_card: 'Gift card', loan: 'Loan', mortgage: 'Mortgage', investment: 'Investment', asset: 'Property' };
+const KIND = { bank: 'Bank', cash: 'Cash', card: 'Credit card', card_credit: 'Card credit', gift_card: 'Gift card', loan: 'Loan', mortgage: 'Mortgage', investment: 'Investment', asset: 'Property', india_bank: 'India account', india_card: 'India card' };
 
 // The figure as stored (signed), so a correction starts from the real balance.
 function storedValue(line, d) {
@@ -59,7 +59,7 @@ export default function Position() {
     <li className="py-2 flex items-center gap-3">
       <div className="flex-1 min-w-0">
         <div className="font-medium truncate">{x.name}</div>
-        <div className={`text-xs ${x.stale ? 'text-warning' : muted}`}>{KIND[x.kind]} · {x.asOf ? `as of ${x.label}` : 'never updated'}{x.stale ? ' · out of date' : ''}</div>
+        <div className={`text-xs ${x.stale ? 'text-warning' : muted}`}>{KIND[x.kind]} · {x.asOf ? `as of ${x.label}` : 'never updated'}{x.stale ? ' · out of date' : ''}{x.estimated ? ` · Estimated: ${x.note}` : ''}</div>
       </div>
       <div className="text-right">
         <div className="font-semibold tabular-nums">{formatCurrency(x.value)}</div>
@@ -95,15 +95,22 @@ export default function Position() {
 
       <section className={card}>
         <h2 className="font-semibold">What you have</h2>
-        <ul className="divide-y divide-line">{p.have.map((x) => <Line key={x.kind + x.id} x={x} />)}</ul>
+        <ul className="divide-y divide-line">{p.have.filter((x) => !x.kind.startsWith('india')).map((x) => <Line key={x.kind + x.id} x={x} />)}</ul>
         <Link to="/investments" className="text-sm font-medium text-accent">Add an investment or property</Link>
       </section>
 
       <section className={card}>
         <h2 className="font-semibold">What you owe</h2>
-        {p.owe.length ? <ul className="divide-y divide-line">{p.owe.map((x) => <Line key={x.kind + x.id} x={x} />)}</ul> : <p className={`text-sm ${muted}`}>Nothing owed.</p>}
+        {p.owe.filter((x) => !x.kind.startsWith('india')).length ? <ul className="divide-y divide-line">{p.owe.filter((x) => !x.kind.startsWith('india')).map((x) => <Line key={x.kind + x.id} x={x} />)}</ul> : <p className={`text-sm ${muted}`}>Nothing owed.</p>}
         {p.mortgage > 0 && <p className={`text-sm mt-2 ${muted}`}>Debt without the mortgage: {formatCurrency(p.debtExcludingMortgage)}</p>}
       </section>
+      {p.india.length > 0 && (
+        <section className={card}>
+          <h2 className="font-semibold">India (estimated, in Canadian dollars)</h2>
+          <p className={`text-xs ${muted}`}>Counted in net worth on their own lines. Not money to spend here, and not in month end or the weeks ahead.</p>
+          <ul className="divide-y divide-line">{p.india.map((x) => <Line key={x.kind + x.id} x={{ ...x, name: x.name }} />)}</ul>
+        </section>
+      )}
       <p className={`text-xs ${muted}`}>See <Link to="/help#position" className="underline">Help</Link> for how this is worked out.</p>
     </div>
   );

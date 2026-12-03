@@ -90,15 +90,25 @@ export function freshness(asOf, today = new Date()) {
 
 // Where you stand today: what you have, what you owe, net worth, and which figures are out of date.
 // The mortgage is counted in net worth but shown apart from other debt (as the Telegram bot does).
+// An account held in India (marked on import) is its own section; one in another currency is kept out of dollar totals.
+export const isIndia = (x) => !!x && x.region === 'IN';
+export const isForeign = (x) => !!x && !isIndia(x) && !!x.currency && String(x.currency).toUpperCase() !== 'CAD';
+export const isCanadian = (x) => !isIndia(x) && !isForeign(x);
 export function position({ bankAccounts = [], creditCards = [], loans = [], investments = [], assets = [] }, today = new Date()) {
-  const line = (kind, row, value) => ({ kind, id: row.id, name: row.name, value: round2(value), asOf: row.balance_as_of || null, ...freshness(row.balance_as_of, today) });
-  const have = [], owe = [];
+  const line = (kind, row, value) => ({ kind, id: row.id, name: row.name, value: round2(value), asOf: row.balance_as_of || null, ...freshness(row.balance_as_of, today),
+    ...(row.balance_estimated ? { estimated: true, note: row.balance_note || 'Estimated' } : {}) });
+  const have = [], owe = [], india = [], foreign = [];
   for (const a of bankAccounts) {
     const v = Number(a.balance) || 0;
+    // India: counted in net worth as its own line, in dollars at the day's rate, never as money to spend here.
+    if (isIndia(a)) { const l = { ...line('india_bank', a, Math.abs(v)), estimated: true, note: a.balance_note || 'Estimated' }; india.push(l); (v >= 0 ? have : owe).push(l); continue; }
+    if (isForeign(a)) { foreign.push({ ...line('foreign_bank', a, Math.abs(v)), currency: String(a.currency).toUpperCase() }); continue; }
     (v >= 0 ? have : owe).push(line(a.account_type === 'cash' ? 'cash' : 'bank', a, Math.abs(v)));
   }
   for (const c of creditCards) {
     const v = Number(c.balance) || 0;
+    if (isIndia(c)) { if (v) { const l = { ...line('india_card', c, Math.abs(v)), estimated: true, note: c.balance_note || 'Estimated' }; india.push(l); (v > 0 ? owe : have).push(l); } continue; }
+    if (isForeign(c)) { if (v) foreign.push({ ...line('foreign_card', c, Math.abs(v)), currency: String(c.currency).toUpperCase() }); continue; }
     if (c.is_gift_card) { if (v) have.push(line('gift_card', c, v)); continue; }
     if (v > 0) owe.push(line('card', c, v)); else if (v < 0) have.push(line('card_credit', c, -v));
   }
@@ -114,11 +124,11 @@ export function position({ bankAccounts = [], creditCards = [], loans = [], inve
   const totalHave = sum(have), totalOwe = sum(owe);
   const mortgage = sum(owe.filter((x) => x.kind === 'mortgage'));
   // Money kept in an account so its monthly fee is not charged is yours, but not there to spend.
-  const kept = keptTotal(bankAccounts);
+  const kept = keptTotal(bankAccounts.filter(isCanadian));
   const liquid = sum(have.filter((x) => x.kind === 'bank' || x.kind === 'cash')) - sum(owe.filter((x) => x.kind === 'bank')) - kept;
   const all = [...have, ...owe];
   return {
-    have, owe, totalHave, totalOwe, netWorth: round2(totalHave - totalOwe),
+    have, owe, india, foreign, indiaHave: sum(india.filter((x) => have.includes(x))), totalHave, totalOwe, netWorth: round2(totalHave - totalOwe),
     mortgage, debtExcludingMortgage: round2(totalOwe - mortgage),
     investments: sum(have.filter((x) => x.kind === 'investment')),
     liquid: round2(liquid), kept,
@@ -143,7 +153,8 @@ function cardPaymentDue(c) {
 // The month ahead, as the bot works it out: money you can spend now, plus pay due before the end of the month,
 // minus scheduled loan and card payments due before then, and tracked bills paid from a bank account that are not recorded yet
 // (a bill on a card is counted when the card is paid).
-export function monthEnd({ liquid, incomeSchedules = [], loans = [], creditCards = [], bills = [], transactions = [] }, today = new Date()) {
+export function monthEnd({ liquid, incomeSchedules = [], loans = [], creditCards: allCards = [], bills = [], transactions = [] }, today = new Date()) {
+  const creditCards = allCards.filter(isCanadian);
   const end = iso(new Date(today.getFullYear(), today.getMonth() + 1, 0));
   const t = iso(today);
   const due = (d) => d && d >= t && d <= end;
@@ -193,7 +204,8 @@ export function cardSplit(card, loans = []) {
 
 // What carrying your debt costs in a month, line by line, roughly: card interest (none when autopay pays the full balance),
 // loan interest, overdraft interest and fees, and annual fees spread over the year.
-export function monthlyCost({ creditCards = [], loans = [], bankAccounts = [] }, today = new Date()) {
+export function monthlyCost({ creditCards: allCards = [], loans = [], bankAccounts: allBanks = [] }, today = new Date()) {
+  const creditCards = allCards.filter(isCanadian), bankAccounts = allBanks.filter(isCanadian);
   const items = [];
   const add = (name, amount, why) => { const a = round2(amount); if (a > 0) items.push({ name, amount: a, why }); };
   for (const c of creditCards) {
@@ -227,7 +239,8 @@ export function monthlyCost({ creditCards = [], loans = [], bankAccounts = [] },
 
 // Everything due in the next `days` days, soonest first, and whether it pays itself or you pay it.
 // -> [{ date, name, amount, kind: 'card'|'loan'|'plan'|'bill'|'promo_end', auto, from, note, cash }]  cash: it takes money out of an account
-export function upcoming({ creditCards = [], loans = [], bankAccounts = [], bills = [], transactions = [] }, today = new Date(), days = 30) {
+export function upcoming({ creditCards: allCards = [], loans = [], bankAccounts = [], bills = [], transactions = [] }, today = new Date(), days = 30) {
+  const creditCards = allCards.filter(isCanadian);
   const t = iso(today), end = iso(new Date(today.getFullYear(), today.getMonth(), today.getDate() + days));
   const inWindow = (d) => d && d >= t && d <= end;
   const late = (d) => d && d < t;

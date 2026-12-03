@@ -19,7 +19,10 @@ export function categoryParts(t) {
 // What counts as spending, for budgets and reports alike: purchases add and refunds take away. Loading money onto a
 // gift card you track is not spending (what you buy with the card is), and a card payment settles purchases already counted.
 // -> 1 for a purchase, -1 for a refund, 0 for anything else.
-export const spendingSign = (t) => (!live(t) || t.gift_card_id ? 0 : t.type === 'expense' ? 1 : t.type === 'refund' ? -1 : 0);
+// Whether a line is in Canadian dollars: no currency or CAD, and not on an account held in India. Lines in another
+// currency or from India are kept apart: they are never added to Canadian spending or income.
+export const inDollars = (t) => !!t && !t.region && (!t.currency || String(t.currency).toUpperCase() === 'CAD');
+export const spendingSign = (t) => (!live(t) || t.gift_card_id || !inDollars(t) ? 0 : t.type === 'expense' ? 1 : t.type === 'refund' ? -1 : 0);
 // A payment to a credit card (not to a loan).
 export const isCardPayment = (t) => !!t && (t.type === 'credit_card_payment' || (t.type === 'payment' && !t.loan_id));
 export const isPayment = (t) => !!t && (t.type === 'payment' || t.type === 'loan_payment' || t.type === 'credit_card_payment');
