@@ -5,6 +5,7 @@ import LineNote from './loans/LineNote';
 import { Plus, Edit2, X, TrendingUp, ListFilter, Star } from 'lucide-react';
 import { formatCurrency, formatDate, getDaysUntil, generateId } from '../utils/helpers';
 import { formatFrequency } from '../utils/sentenceCase';
+import LedgerFacts from './shared/LedgerFacts';
 import { dbOperation } from '../utils/db';
 import { logActivity } from '../utils/activityLogger';
 import { upsertKnownEntity } from '../utils/knownEntities';
@@ -587,6 +588,7 @@ export default function Loans({
                   <ThroughNote item={loan} amount={loan.payment_amount} cards={creditCards} />
                   <LineNote loan={loan} />
                   <PayoffSummary loan={loan} />
+                  <LedgerFacts account={loan} />
                   {loan.frequency && (
                     <div className="text-xs text-muted mt-1">
                       <span>Paid {formatFrequency(loan.frequency).toLowerCase()}</span>

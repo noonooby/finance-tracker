@@ -105,6 +105,13 @@ function plan(file, uid, known, taken = new Set()) {
       ...(Number(a.credit_limit) > 0 ? { credit_limit: Number(a.credit_limit) } : {}),
       // Interest that is put off while a promotion lasts: nothing is charged if the balance is cleared by that day.
       ...(isDay(a.deferred_interest_until) ? { deferred_until: a.deferred_interest_until } : {}) });
+    // The ledger's rate sits in the table's rate field, and is remembered as the ledger's so a rate typed here is told apart.
+    if (Number(a.rate) > 0) Object.assign(v, { interest_rate: Number(a.rate), file_rate: Number(a.rate) });
+    // Facts the ledger reads and the app shows as they are.
+    for (const k of ['confirmed_date', 'matures', 'opened', 'rate_date', 'balance_read_date']) if (isDay(a[k])) v[k] = a[k];
+    if (a.limit_source) v.limit_source = String(a.limit_source).slice(0, 100);
+    if (Number(a.original_principal) > 0) v.original_principal = Number(a.original_principal);
+    if (Number(a.original_balance) > 0 && a.original_currency) Object.assign(v, { original_balance: Number(a.original_balance), original_currency: String(a.original_currency).slice(0, 3) });
     if (Number(a.limit_at_least) > 0) v.limit_at_least = Number(a.limit_at_least);
     // A plan inside a card (instalments billed on the card's statement): tied to its card, which the file lists before it.
     if (kind === 'plan' && a.on_card) {
@@ -285,8 +292,12 @@ function plan(file, uid, known, taken = new Set()) {
       continue;
     }
     if (s.kind === 'income') {
-      if (!(amount > 0) || !FREQ[s.every] || s.every === 'once') continue;
-      const parts = Object.entries(s.splits || (s.bank ? { [s.bank]: amount } : {})).map(([name, a]) => ({ a: named(name), amount: cents(a) / 100 })).filter((x) => x.a && x.a.table === 'bank_accounts' && x.amount > 0)
+      if (!(amount > 0) || !FREQ[s.every] || s.every === 'once') { problems.push(`Schedule ${s.id}: pay left out (no amount above zero, or it does not repeat)`); continue; }
+      // The account is named by its name (splits, bank) or by its key (pay_accounts, pay_account, account).
+      const byKeyOf = (k) => accounts.find((a) => a.key === String(k));
+      const keyed = s.pay_accounts ? Object.entries(s.pay_accounts).map(([k, a]) => ({ a: byKeyOf(k), amount: cents(a) / 100 }))
+        : [s.pay_account, s.account].filter(Boolean).slice(0, 1).map((k) => ({ a: byKeyOf(k), amount }));
+      const parts = (s.splits || s.bank ? Object.entries(s.splits || { [s.bank]: amount }).map(([name, a]) => ({ a: named(name), amount: cents(a) / 100 })) : keyed).filter((x) => x.a && x.a.table === 'bank_accounts' && x.amount > 0)
         .sort((x, y) => y.amount - x.amount).slice(0, 3);
       if (!parts.length) { problems.push(`Schedule ${s.id}: the account the pay lands in is not in the file`); continue; }
       pay.push({ id: `h_${slug(s.id)}_${u8}`, source: String(s.payee || s.name).slice(0, 60), amount, frequency: FREQ[s.every], start_date: s.next, next_date: s.next, deposit_target: 'bank',
@@ -300,7 +311,7 @@ function plan(file, uid, known, taken = new Set()) {
       || accounts.find((a) => a.table === 'loans' && s.payee && a.name.toLowerCase().includes(String(s.payee).toLowerCase()))) : null;
     const mine = loanOf && Number(loanOf.values.payment_amount) > 0;
     if (mine) { loanOf.values.ledger_dues = [...(loanOf.values.ledger_dues || []), ...dueList(s)].sort((x, y) => x.date.localeCompare(y.date)); continue; }
-    if (!(amount > 0) || !FREQ[s.every]) continue;
+    if (!(amount > 0) || !FREQ[s.every]) { problems.push(`Schedule ${s.id}: left out (no amount above zero or no known repeat)`); continue; }
     if (loanOf) loanOf.values.paid_by_bills = true;
     // A bill is tied to its payments by the merchant's key: the one its recent purchases carry, when one fits the payee and no
     // other bill has it (a merchant has one tracked bill).

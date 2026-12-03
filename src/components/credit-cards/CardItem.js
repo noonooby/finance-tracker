@@ -2,6 +2,7 @@ import React from 'react';
 import { Edit2, X, ShoppingBag, ListFilter, Star, Gift } from 'lucide-react';
 import { formatCurrency, formatDate, getDaysUntil } from '../../utils/helpers';
 import RecentTransactions from '../shared/RecentTransactions';
+import LedgerFacts from '../shared/LedgerFacts';
 import { expiryStatus } from './cardMath';
 import { useFinanceData } from '../../hooks/useFinanceData';
 import { cardSplit } from '../../utils/finance';
@@ -89,6 +90,7 @@ export default function CardItem({
               </div>
             )
           )}
+          <LedgerFacts account={card} />
           {split && split.plans.length > 0 && (
             <div className="mt-2 rounded-xl bg-surface-2 px-3 py-2 text-xs space-y-1">
               <div className="font-medium text-fg">What this balance is made of</div>

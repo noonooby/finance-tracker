@@ -835,13 +835,14 @@ function importHistory(uid, file, opts = {}) {
         if ((a.values.deferred_until || null) !== (was.deferred_until || null)) add.deferred_until = a.values.deferred_until || null;
         if (!!a.values.paid_by_bills !== !!was.paid_by_bills) add.paid_by_bills = !!a.values.paid_by_bills;
       }
-      if (Number(a.values.interest_rate) > 0 && !(Number(was.interest_rate) > 0)) add.interest_rate = a.values.interest_rate;
-      // A card's purchase rate from the ledger follows the ledger when it changes, unless the rate was typed here.
-      if (a.table === 'credit_cards' && Number(a.values.interest_rate) > 0) {
+      // The ledger's rate (any account) fills an empty rate and follows the ledger when it changes, unless the rate was typed here.
+      if (Number(a.values.interest_rate) > 0) {
         const mine = was.file_rate != null ? Number(was.interest_rate) !== Number(was.file_rate) : Number(was.interest_rate) > 0 && Number(was.interest_rate) !== Number(a.values.interest_rate) && was.source !== 'import';
         if (!mine && Number(was.interest_rate) !== Number(a.values.interest_rate)) add.interest_rate = a.values.interest_rate;
-        if (!mine && Number(was.file_rate) !== Number(a.values.interest_rate)) add.file_rate = a.values.interest_rate;
+        if (Number(was.file_rate) !== Number(a.values.interest_rate)) add.file_rate = a.values.interest_rate;
       }
+      // Plain facts the ledger reads (read-only here) follow the ledger.
+      for (const k of ['limit_source', 'original_balance', 'original_currency', 'rate_date', 'balance_read_date', 'confirmed_date', 'original_principal', 'matures', 'opened']) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
       // An account whose balance the file keeps without lines (a plan's open instalments, a lender's schedule, a plan statement)
       // follows each newer reading of the file, with its source. A balance set here by hand since the file's last one stays.
       if (was.source === 'import' && a.values.balance_source && !was.archived && !(a.values.archived && !a.values.on_card_id)) {

@@ -5,6 +5,7 @@ import { formatCurrency, formatDate, getAccountTypeIcon } from '../../utils/help
 import { formatFrequency } from '../../utils/sentenceCase';
 import { effectOn } from '../../utils/lines';
 import { Hint } from '../shared/ui';
+import LedgerFacts from '../shared/LedgerFacts';
 import MoveLine, { canMove, sidesOf } from '../shared/MoveLine';
 import { accountTerms, keptIn } from '../../utils/accounts';
 import { server } from '../../utils/server';
@@ -50,6 +51,7 @@ export default function AccountCard({ account, open, onToggle, isPinned, linkedL
       <div className={`fold ${open ? 'open' : ''}`}><div>
         {open && (
           <div className="px-4 pb-4 pt-3 space-y-4 border-t border-line">
+            <LedgerFacts account={account} />
             {(() => {
               const t = accountTerms(account), k = keptIn(account);
               if (!(t.fee > 0) && t.overdraftRate == null && !t.pkg) return null;
