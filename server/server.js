@@ -917,7 +917,8 @@ function importHistory(uid, file, opts = {}) {
     }
     // What each investment account holds, from the ledger: it replaces a list only when the owner's own list (typed in or read from a
     // picture) is older than the ledger's day. The account's value follows the list.
-    if (Array.isArray(file.holdings) && isDay(file.holdings_as_of)) {
+    const holdingsDay = String(file.holdings_as_of || '').slice(0, 10);
+    if (Array.isArray(file.holdings) && isDay(holdingsDay)) {
       const byKey = new Map();
       for (const h of file.holdings.slice(0, 2000)) {
         if (!h || !h.account || !Number.isFinite(Number(h.units))) continue;
@@ -928,15 +929,15 @@ function importHistory(uid, file, opts = {}) {
         const list = byKey.get(String(r.external_key || ''));
         if (!list) continue;
         const had = Array.isArray(r.holdings) && r.holdings.length;
-        const mine = had && r.holdings_source !== 'ledger' && String(r.holdings_as_of || '').slice(0, 10) >= file.holdings_as_of;
+        const mine = had && r.holdings_source !== 'ledger' && String(r.holdings_as_of || '').slice(0, 10) >= holdingsDay;
         if (mine) continue;
         const money = (v) => Math.round((Number(v) || 0) * 100) / 100;
         const mapped = list.slice(0, 200).map((h) => ({ shown: String(h.symbol || h.name || '').slice(0, 40), symbol: h.symbol ? String(h.symbol).slice(0, 20) : null, name: String(h.name || h.symbol || '').slice(0, 120),
           units: Number(h.units), price: Number.isFinite(Number(h.price)) ? Number(h.price) : null, currency: /^[A-Z]{3}$/.test(h.currency) ? h.currency : null,
           value: money(h.value_cad), cost: h.cost_cad == null ? null : money(h.cost_cad), at: h.price_time || null, live: false, stale: !!h.stale, source: 'ledger' }));
         const balance = money(mapped.reduce((t, h) => t + h.value, 0) + (Number(r.cash) || 0));
-        if (JSON.stringify(r.holdings) === JSON.stringify(mapped) && r.holdings_source === 'ledger' && r.holdings_as_of === file.holdings_as_of) continue;
-        stamp(uid, 'investments', { ...r, holdings: mapped, holdings_source: 'ledger', holdings_as_of: file.holdings_as_of, balance }, 'balance', file.holdings_as_of);
+        if (JSON.stringify(r.holdings) === JSON.stringify(mapped) && r.holdings_source === 'ledger' && r.holdings_as_of === holdingsDay) continue;
+        stamp(uid, 'investments', { ...r, holdings: mapped, holdings_source: 'ledger', holdings_as_of: holdingsDay, balance }, 'balance', holdingsDay);
         out.holdings = (out.holdings || 0) + 1;
       }
     }
@@ -944,7 +945,8 @@ function importHistory(uid, file, opts = {}) {
     // ledger_fields names what the ledger set on a row.
     if (Array.isArray(file.tax_years)) {
       const MAP = { total_income: 'total_income', employment: 'employment_income', taxable: 'taxable_income', refund: 'refund', rrsp_ded: 'rrsp_deducted',
-        status: 'filing_status', employer: 'employer', tax_payable: 'tax_payable', tax_deducted: 'tax_deducted', fhsa_ded: 'fhsa_deducted', rpp: 'rpp', rent_paid: 'rent_paid', notes: 'notes' };
+        status: 'filing_status', employer: 'employer', tax_payable: 'tax_payable', tax_deducted: 'tax_deducted', fhsa_ded: 'fhsa_deducted', rpp: 'rpp', rent_paid: 'rent_paid', notes: 'notes',
+        rrsp_deduction_claimed: 'rrsp_deducted', balance_owing: 'balance_owing', next_year_rrsp_limit: 'rrsp_limit_next', unused_rrsp_contributions: 'unused_rrsp', net_income: 'net_income', pension_adjustment: 'pension_adjustment' };
       for (const e of file.tax_years.slice(0, 30)) {
         const year = Number(e && e.year);
         if (!Number.isInteger(year) || year < 2000 || year > 2100) continue;
