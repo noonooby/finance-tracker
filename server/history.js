@@ -44,7 +44,26 @@ const investmentKind = (name) => (/\btfsa\b/i.test(name) ? 'TFSA' : /\bfhsa\b/i.
 
 // known: what each of the ledger's categories already is here (true when it is income), so a file holding only part of the
 // history cannot turn a spending category into income because the few rows it holds are money in.
+// The ledger ties a refund to the purchase it reverses (refund_of_uid names the purchase's row). Such a refund counts on the
+// purchase's day when the purchase is in the file, in the same category and dated before it; its own date stays the day the money
+// came back. Worked out once, on the whole file: counts_on and refund_of (the purchase's row id) are put on the refund's row.
+function refundDays(file) {
+  if (!file || file.refund_days_done || !Array.isArray(file.lines)) return file;
+  const by = new Map(file.lines.filter((l) => l && l.uid != null).map((l) => [String(l.uid), l]));
+  for (const l of file.lines) {
+    if (!l) continue;
+    delete l.counts_on; delete l.refund_of;
+    const p = l.refund_of_uid != null ? by.get(String(l.refund_of_uid)) : null;
+    if (!p || p === l) continue;
+    l.refund_of = p.id;
+    if ((p.category || null) === (l.category || null) && isDay(p.date) && isDay(l.date) && p.date < l.date) l.counts_on = p.date;
+  }
+  file.refund_days_done = true;
+  return file;
+}
+
 function plan(file, uid, known) {
+  refundDays(file);
   const u8 = String(uid).slice(0, 8), problems = [], accounts = [], byKey = new Map();
   if (!file || !Array.isArray(file.accounts) || !Array.isArray(file.lines)) throw new Error('The file needs accounts and lines.');
 
@@ -175,7 +194,8 @@ function plan(file, uid, known) {
     const c = catOf.get(cat) || null;
     const type = l.c < 0 ? 'expense' : c && c.is_income ? 'income' : 'refund';
     return row(l, [l.id], { type, amount, description: words(l), ...from(side(a)), category_id: c ? c.id : null, category_name: c ? c.name : null, history_only: hist,
-      ...(l.counterparty ? { notes: String(l.counterparty).slice(0, 80) } : {}) });
+      ...(l.counterparty ? { notes: String(l.counterparty).slice(0, 80) } : {}),
+      ...(type === 'refund' && l.refund_of != null ? { refund_of: l.refund_of, ...(l.refund_kind ? { refund_kind: String(l.refund_kind).slice(0, 20) } : {}), ...(l.counts_on ? { counts_on: l.counts_on } : {}) } : {}) });
   };
 
   const groups = new Map();
@@ -304,4 +324,4 @@ function plan(file, uid, known) {
       notes: x.basis ? String(x.basis).slice(0, 200) : undefined, source: 'import' })) };
 }
 
-module.exports = { plan, DEFAULTS };
+module.exports = { plan, DEFAULTS, refundDays };

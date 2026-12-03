@@ -15,7 +15,8 @@ function facts(ctx) {
   const spending = {}, income = {};
   for (const m of months) { spending[m] = {}; income[m] = 0; }
   for (const t of ctx.transactions.filter(live)) {
-    const m = month(t.date);
+    // A refund tied to its purchase counts in the purchase's month.
+    const m = month(t.counts_on || t.date);
     if (!(m in spending)) continue;
     if (t.type === 'income') income[m] = r2(income[m] + Number(t.amount));
     const sign = t.gift_card_id ? 0 : t.type === 'expense' ? 1 : t.type === 'refund' ? -1 : 0;

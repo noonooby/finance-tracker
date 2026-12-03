@@ -2987,3 +2987,61 @@ test('a plan whose dates the ledger estimated says so: the date is marked, the s
   const s = { ...b, status: 'active', ledger_dues: [{ ...b.ledger_dues[0], date_basis: 'stated' }] };
   assert.equal(!!F.upcoming({ bills: [s], transactions: [] }, new Date(2026, 11, 2)).find((x) => x.name === 'Affirm: vacuum').estimated, false);
 });
+
+test('a refund the ledger ties to an earlier purchase counts in the month of that purchase', async () => {
+  const { importHistory, userFor } = require(path.join(root, 'server', 'server.js'));
+  const { differing } = require(path.join(root, 'server', 'ledger-sync.js'));
+  const uid = userFor('refundday@test.local');
+  const acc = [{ key: 'rd-visa', institution: 'Bank', name: 'Refund day Visa', kind: 'credit_card', currency: 'CAD', balance: 0, balance_date: '2026-11-27', closed: false }];
+  const L = (id, date, amount, category, more = {}) => ({ id, uid: `u-${id}`, date, account: 'rd-visa', description: `SHOP ${id}`, amount, currency: 'CAD', category, transfer_id: null, ...more });
+  const lines = [
+    L('p1', '2026-10-28', -100, 'Shopping: General'),
+    L('r1', '2026-11-05', 100, 'Shopping: General', { refund_of_uid: 'u-p1', refund_kind: 'full' }),
+    L('p2', '2026-10-20', -60, 'Groceries'),
+    // Another category than its purchase: it keeps its own day.
+    L('r2', '2026-11-06', 20, 'Shopping: General', { refund_of_uid: 'u-p2', refund_kind: 'partial' }),
+    // No link at all.
+    L('r3', '2026-11-07', 5, 'Shopping: General'),
+    // The purchase is not in the file.
+    L('r4', '2026-11-08', 7, 'Shopping: General', { refund_of_uid: 'u-gone', refund_kind: 'full' }),
+  ];
+  const rules = { refunds: ['Shopping: General', 'Groceries'] };
+  assert.equal(importHistory(uid, { rules, accounts: acc, lines }).lines, 6);
+  const { token } = await api('/api/dev-login', { email: 'refundday@test.local' });
+  const mine = async () => (await (await realFetch(`${base}/api/db`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: JSON.stringify({ table: 'transactions', action: 'select' }) })).json()).data;
+  let tx = await mine();
+  const of = (id) => tx.find((t) => t.external_id === id);
+  assert.equal(of('r1').type, 'refund');
+  assert.equal(of('r1').date, '2026-11-05', 'its own day stays the day the money came back');
+  assert.deepEqual([of('r1').counts_on, of('r1').refund_of, of('r1').refund_kind], ['2026-10-28', 'p1', 'full']);
+  for (const id of ['r2', 'r3', 'r4', 'p1']) assert.equal(of(id).counts_on, undefined, id);
+  assert.equal(S.countDay(of('r1')), '2026-10-28');
+  assert.equal(S.countDay(of('r3')), '2026-11-07');
+  const total = (o) => Math.round(Object.values(o).reduce((a, b) => a + b, 0) * 100) / 100;
+  assert.equal(total(S.spentByCategory(tx, '2026-10-01', '2026-10-31')), 60, 'October: 100 + 60 less the 100 that came back');
+  assert.equal(total(S.spentByCategory(tx, '2026-11-01', '2026-11-30')), -32, 'November keeps only the refunds that stay on their own day');
+  // The year a refund counts in is the year of its purchase.
+  const ny = [{ ...of('p1'), id: 'a', date: '2025-12-30' }, { ...of('r1'), id: 'b', date: '2026-01-04', counts_on: '2025-12-30' }];
+  assert.equal(P.yearSummary(ny, 2025).spending.total, 0);
+  assert.equal(P.yearSummary(ny, 2026).spending.total, 0);
+  // The ledger withdraws the link: the next push sends the row again and the line goes back to its own day.
+  const key = 'k'.repeat(40), dir = path.dirname(process.env.DB_PATH);
+  fs.writeFileSync(path.join(dir, 'export.key'), key); fs.writeFileSync(path.join(dir, 'export.user'), 'refundday@test.local');
+  const live = async () => (await realFetch(`${base}/api/export`, { headers: { 'x-export-key': key } })).json();
+  const held = await live();
+  assert.equal(held.lines.find((l) => l.external_id === 'r1').counts_on, '2026-10-28');
+  const same = { rules, accounts: acc, lines: lines.map((l) => ({ ...l })) };
+  assert.ok(!differing(same, held, rules).lines.some((l) => l.id === 'r1'), 'nothing to send while the link is the same');
+  const cut = { rules, accounts: acc, lines: lines.map((l) => (l.id === 'r1' ? L('r1', '2026-11-05', 100, 'Shopping: General') : { ...l })) };
+  assert.ok(differing(cut, held, rules).lines.some((l) => l.id === 'r1'), 'a withdrawn link is sent');
+  const res = await (await realFetch(`${base}/api/ledger-changes`, { method: 'POST', headers: { 'x-export-key': key, 'content-type': 'application/json' }, body: JSON.stringify(cut) })).json();
+  assert.deepEqual(res.check.differences, []);
+  tx = await mine();
+  assert.equal(of('r1').counts_on, undefined);
+  assert.equal(total(S.spentByCategory(tx, '2026-10-01', '2026-10-31')), 160);
+  // And adds it again.
+  await realFetch(`${base}/api/ledger-changes`, { method: 'POST', headers: { 'x-export-key': key, 'content-type': 'application/json' }, body: JSON.stringify(same) });
+  tx = await mine();
+  assert.equal(of('r1').counts_on, '2026-10-28');
+  fs.rmSync(path.join(dir, 'export.key')); fs.rmSync(path.join(dir, 'export.user'));
+});

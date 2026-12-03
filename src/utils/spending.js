@@ -40,11 +40,14 @@ export function touchesAccount(t, table, id) {
   return false;
 }
 
+// The day a line counts on in sums by period: a refund the ledger tied to its purchase counts on the purchase's day.
+export const countDay = (t) => String((t && (t.counts_on || t.date)) || '').slice(0, 10);
+
 export function spentByCategory(transactions, from, to) {
   const out = {};
   for (const t of transactions || []) {
     if (!spendingSign(t)) continue;
-    const d = String(t.date || '').slice(0, 10);
+    const d = countDay(t);
     if (d < from || d > to) continue;
     const sign = t.type === 'refund' ? -1 : 1;
     for (const p of categoryParts(t)) { const k = p.category_id || 'none'; out[k] = round2((out[k] || 0) + sign * p.amount); }

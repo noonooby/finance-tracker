@@ -7,6 +7,7 @@ const S = String;
 const rulesNow = () => JSON.parse(fs.readFileSync(path.join(__dirname, 'ledger-rules.json'), 'utf8'));
 
 function differing(d, live, R = rulesNow()) {
+  require('./history').refundDays(d);
   const by = new Map(d.lines.map((l) => [S(l.id), l]));
   const grp = new Map();
   for (const l of d.lines) if (l.transfer_id) { if (!grp.has(l.transfer_id)) grp.set(l.transfer_id, []); grp.get(l.transfer_id).push(S(l.id)); }
@@ -44,6 +45,8 @@ function differing(d, live, R = rulesNow()) {
     if (!r || r.transfer_id || !Math.round(r.amount * 100)) continue;
     // The words of a purchase, income or money back are the ledger's words for that row.
     if (counted.includes(l.type) && l.description !== (S(r.description || '').trim().slice(0, 200) || 'No description')) want.add(S(r.id));
+    // The purchase a refund reverses, and the day it counts on, are the ledger's.
+    if (l.type === 'refund' && ((r.counts_on || null) !== (l.counts_on || null) || S(r.refund_of ?? '') !== S(l.refund_of ?? ''))) want.add(S(r.id));
     const cat = S(r.category || '').toLowerCase();
     const named = S(r.currency || 'CAD').toUpperCase() === 'CAD' && (earns.has(cat) || costs.has(cat));
     const should = !named ? null : earns.has(cat) && r.amount > 0 ? 'income' : r.amount < 0 ? 'expense' : 'refund';
@@ -63,7 +66,7 @@ function differing(d, live, R = rulesNow()) {
     for (const y of [...(lineIds.get(x) || []), ...(grp.get(by.get(x).transfer_id) || [])]) if (by.has(y) && !want.has(y)) { want.add(y); todo.push(y); }
   }
   const rules = { ...R, refunds: [...new Set([...(R.refunds || []), 'Housing: Rent'])].sort() };
-  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], ...(d.later_lines ? { later_lines: d.later_lines } : {}),
+  return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], refund_days_done: true, ...(d.later_lines ? { later_lines: d.later_lines } : {}),
     // what the ledger asks the person goes through whole on every sync
     ...(Array.isArray(d.questions) ? { questions: d.questions } : {}) };
 }

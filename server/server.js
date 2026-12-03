@@ -1025,7 +1025,7 @@ function exportData(uid, since) {
     lines.push({ id: t.id, external_id: t.external_id || null, external_ids: Array.isArray(t.external_ids) ? t.external_ids : t.external_id ? [t.external_id] : [], side_labels: t.side_labels || null, notes: t.notes || null, type: t.type, date: String(t.date || '').slice(0, 10), amount: Number(t.amount) || 0, currency: t.currency || 'CAD', description: t.description || '',
       category: t.category_name || null, ledger_category: t.ledger_category || null, moves, pending: t.pending === true, undone: t.status === 'undone' || t.status === 'deleted',
       source: t.source === 'import' ? 'import' : t.from_screenshot ? 'picture' : 'typed', created_at: t.created_at || null, updated_at: t.updated_at || null,
-      user_set: t.user_set || null, edited_from: t.edited_from || null });
+      user_set: t.user_set || null, edited_from: t.edited_from || null, counts_on: t.counts_on || null, refund_of: t.refund_of ?? null });
   }
   // the person's answers to the ledger's questions
   const answers = selectRows(uid, { table: 'ledger_questions' }).filter((q) => q.answer != null && String(q.answer).trim())

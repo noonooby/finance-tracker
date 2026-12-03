@@ -1,6 +1,7 @@
 // Savings goals, bill price changes and the credit score log: worked out from what is already recorded. Nothing here moves money.
 import { mkey, brandWords, brandName } from './categoryRules';
 import { programRate } from './cards';
+import { countDay } from './spending';
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const parse = (v) => { const m = String(v || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; };
@@ -245,7 +246,7 @@ export function spendingPace(now = {}, usual = {}) {
 // -> { year, income: { total, by: [{ name, amount }] }, spending: { total, by: [...] }, interest, fees, lines: [...] }
 export function yearSummary(transactions, year) {
   const y = String(year);
-  const lines = (transactions || []).filter((t) => live(t) && String(t.date || '').slice(0, 4) === y).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const lines = (transactions || []).filter((t) => live(t) && countDay(t).slice(0, 4) === y).sort((a, b) => String(a.date).localeCompare(String(b.date)));
   const inc = new Map(), spend = new Map();
   let interest = 0, fees = 0;
   const add = (map, k, v) => map.set(k, (map.get(k) || 0) + v);

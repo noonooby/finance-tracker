@@ -109,6 +109,9 @@ export default function TransactionCard({
         <div className={`text-[0.9375rem] font-medium line-clamp-2 ${isUndone ? 'line-through text-muted' : ''}`}>{formatDescription(transaction)}</div>
         <div className="text-xs text-muted line-clamp-2">{sub}{isUndone ? ' · Undone' : ''}</div>
         {transaction.notes && <div className="text-xs text-muted truncate">{transaction.notes}</div>}
+        {transaction.type === 'refund' && transaction.counts_on && String(transaction.counts_on).slice(0, 7) !== String(transaction.date || '').slice(0, 7) && (
+          <div className="text-xs text-muted truncate">Counted in {new Date(`${String(transaction.counts_on).slice(0, 7)}-01T12:00:00`).toLocaleDateString('en-CA', { month: 'long', year: 'numeric' })}, with the purchase it reverses</div>
+        )}
       </div>
       <div className={`shrink-0 text-[0.9375rem] font-semibold tabular-nums ${isUndone ? 'line-through text-muted' : isIn ? 'text-positive' : 'text-fg'}`}>
         {isIn ? '+' : isOut ? '-' : transaction.type === 'adjustment' ? (transaction.direction === 'down' ? '-' : transaction.direction === 'up' ? '+' : '') : ''}{/^[A-Z]{3}$/.test(transaction.currency || '') && transaction.currency !== 'CAD' ? new Intl.NumberFormat('en-CA', { style: 'currency', currency: transaction.currency }).format(transaction.amount || 0) : formatCurrency(transaction.amount)}

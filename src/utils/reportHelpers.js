@@ -1,4 +1,4 @@
-import { categoryParts, spendingSign, isCardPayment, isPayment } from './spending';
+import { categoryParts, spendingSign, isCardPayment, isPayment, countDay } from './spending';
 /**
  * Report Helpers
  * Data processing and aggregation utilities for reports
@@ -20,7 +20,7 @@ export const filterTransactions = (transactions, filters) => {
   if (filters.startDate && filters.endDate) {
     // Simple date comparison (works with ISO format YYYY-MM-DD)
     filtered = filtered.filter(t => {
-      const transactionDateStr = String(t.date || '').slice(0, 10);
+      const transactionDateStr = countDay(t);
       return transactionDateStr >= filters.startDate && transactionDateStr <= filters.endDate;
     });
   }
@@ -251,7 +251,7 @@ export const groupByTimePeriod = (transactions, period = 'daily') => {
 
   transactions.forEach(t => {
     let key;
-    const date = parseISO(t.date);
+    const date = parseISO(countDay(t) || t.date);
     
     if (period === 'daily') {
       key = format(date, 'yyyy-MM-dd');
