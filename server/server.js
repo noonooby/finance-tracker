@@ -1426,6 +1426,10 @@ route('POST', '/api/lookup-rates', async (req, b) => { authUser(req); try { retu
 // Exchange rate for a day (purchases in another currency are recorded in the home currency, keeping the original).
 route('GET', '/api/fx', async (req, b, m, url) => { authUser(req); try { return await require('./fx').rate(db, url.searchParams.get('from'), url.searchParams.get('to') || undefined, url.searchParams.get('date')); } catch (e) { if (e.status) fail(e.status, e.message); throw e; } });
 // Reminders: the public key browsers need, and each browser's subscription (kept per user, replaced by endpoint).
+// Only the browser makers' push services. The id includes the person, so two people on one browser never replace each other's subscription.
+const PUSH_HOSTS = [/^fcm\.googleapis\.com$/, /^android\.googleapis\.com$/, /(^|\.)push\.services\.mozilla\.com$/, /(^|\.)notify\.windows\.com$/, /(^|\.)push\.apple\.com$/];
+const pushHostOk = (host) => PUSH_HOSTS.some((re) => re.test(host)) || (!!process.env.PUSH_STUB && /(^|\.)example\.test$/.test(host));
+const pushId = (uid, endpoint) => 'push:' + crypto.createHash('sha256').update(String(uid) + '\0' + String(endpoint || '')).digest('hex').slice(0, 32);
 route('GET', '/api/push/key', (req) => { authUser(req); return { key: require('./push').publicKey(db) }; });
 route('POST', '/api/push/subscribe', (req, b) => {
   const uid = authUser(req).id;
@@ -1433,9 +1437,9 @@ route('POST', '/api/push/subscribe', (req, b) => {
   if (!/^https:\/\//.test(String(s.endpoint || '')) || !s.keys || !s.keys.p256dh || !s.keys.auth) fail(400, 'That browser did not give a usable subscription.');
   // Reminders are sent to the browser maker's push service on the internet, never to an address on a private network.
   let host = ''; try { host = new URL(String(s.endpoint)).hostname.toLowerCase(); } catch { /* refused below */ }
-  if (!host || !host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.startsWith('[') || /(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host))
+  if (!host || !host.includes('.') || /^[\d.]+$/.test(host) || host.includes(':') || host.startsWith('[') || /(^|\.)(localhost|local|internal|lan|home|corp)$/.test(host) || !pushHostOk(host))
     fail(400, 'That browser did not give a usable subscription.');
-  const id = 'push:' + crypto.createHash('sha256').update(String(s.endpoint)).digest('hex').slice(0, 32);
+  const id = pushId(uid, s.endpoint);
   if (db.prepare("SELECT COUNT(*) n FROM rows WHERE tbl = 'push_subscriptions' AND user_id = ? AND id != ?").get(uid, id).n >= 10) fail(400, 'Reminders are on for 10 devices already. Turn them off on one first.');
   const row = { id, endpoint: String(s.endpoint).slice(0, 1000), keys: { p256dh: String(s.keys.p256dh).slice(0, 200), auth: String(s.keys.auth).slice(0, 100) },
     device: String(b.device || '').slice(0, 80), created_at: now() };
@@ -1444,7 +1448,7 @@ route('POST', '/api/push/subscribe', (req, b) => {
 });
 route('POST', '/api/push/unsubscribe', (req, b) => {
   const uid = authUser(req).id;
-  const id = 'push:' + crypto.createHash('sha256').update(String(b.endpoint || '')).digest('hex').slice(0, 32);
+  const id = pushId(uid, b.endpoint);
   db.prepare("DELETE FROM rows WHERE tbl = 'push_subscriptions' AND id = ? AND user_id = ?").run(id, uid);
   return { ok: true };
 });
@@ -1660,6 +1664,17 @@ async function googleAuth(req, res, url) {
 // ---------- server ----------
 const STATIC = process.env.STATIC_DIR || path.join(__dirname, '..', 'build');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.json': 'application/json', '.map': 'application/json', '.txt': 'text/plain' };
+// Small in-memory counters: tooMany(key, max, windowMs, peek) is false once the key has had max hits in the window.
+// With peek true it only checks; otherwise it counts one hit.
+const hits = new Map();
+function tooMany(key, max, windowMs, peek) {
+  const t = Date.now(); const list = (hits.get(key) || []).filter((x) => t - x < windowMs);
+  if (!peek) list.push(t);
+  hits.set(key, list);
+  if (hits.size > 5000) for (const [k, v] of hits) if (!v.length || t - v[v.length - 1] > 120e3) hits.delete(k);
+  return peek ? list.length < max : list.length <= max;
+}
+const OPEN_ROUTES = new Set(['/api/config', '/api/dev-login', '/api/export', '/api/ledger-changes', '/api/logout']);
 const LIMIT = 12_000_000; // screenshots arrive as base64 in JSON
 
 const server = http.createServer(async (req, res) => {
@@ -1693,6 +1708,13 @@ const server = http.createServer(async (req, res) => {
     // The ledger's file is large and comes packed: it is taken only from the holder of the key, asked before any of it is read.
     const ledger = req.method === 'POST' && url.pathname === '/api/ledger-changes';
     if (ledger) exportUser(req);
+    // Everyone else is signed in before any of the body is read, and failed sign-ins and readings are counted.
+    if (!OPEN_ROUTES.has(url.pathname)) {
+      const ip = String(req.socket.remoteAddress || '');
+      if (!tooMany(`fail:${ip}`, 30, 60e3, true)) fail(429, 'Too many tries. Wait a minute.');
+      let who; try { who = authUser(req); } catch (e) { tooMany(`fail:${ip}`, 30, 60e3, false); throw e; }
+      if (/^\/api\/(read-|ask$)/.test(url.pathname) && !tooMany(`read:${who.id}`, 60, 60e3, false)) fail(429, 'Too many requests. Wait a minute.');
+    }
     let raw = '', size = 0;
     const parts = [];
     for await (const c of req) { size += c.length; if (size > LIMIT) { res.writeHead(413, { 'Content-Type': 'application/json', Connection: 'close' }); res.end('{"error":"That request is too large."}'); req.destroy(); return; } if (ledger) parts.push(c); else raw += c; }
@@ -1776,7 +1798,7 @@ seedCategoryRules();
 function seedNewCategories() {
   const NEW = [{ id: 'housing', name: 'Housing', color: '#0ea5e9', icon: 'Home' }, { id: 'insurance', name: 'Insurance', color: '#14b8a6', icon: 'Shield' }, { id: 'loan_payments', name: 'Loan payments', color: '#a855f7', icon: 'Landmark' }];
   const users = db.prepare("SELECT DISTINCT user_id FROM rows WHERE tbl = 'categories'").all().map((r) => r.user_id);
-  for (const uid of users) {
+  for (const uid of users) try {
     const flag = selectRows(uid, { table: 'settings', filters: [['key', 'eq', 'cats_added']], limit: 1 })[0];
     const done = new Set((flag && Array.isArray(flag.value) ? flag.value : []));
     const todo = NEW.filter((c) => !done.has(c.id));
@@ -1785,12 +1807,12 @@ function seedNewCategories() {
       const have = selectRows(uid, { table: 'categories', filters: [] });
       for (const c of todo) {
         const taken = have.some((x) => String(x.id) === c.id || String(x.id).startsWith(c.id + '_') || (!x.is_income && String(x.name || '').trim().toLowerCase() === c.name.toLowerCase()));
-        if (!taken) insertRow(uid, 'categories', { ...c, id: have.some((x) => /_[0-9a-f]{8}$/.test(String(x.id))) ? `${c.id}_${String(uid).slice(0, 8)}` : c.id, is_income: false, is_system: false, created_at: new Date().toISOString() });
+        if (!taken) insertRow(uid, 'categories', { ...c, id: `${c.id}_${String(uid).slice(0, 8)}`, is_income: false, is_system: false, created_at: new Date().toISOString() });
       }
       const value = [...done, ...todo.map((c) => c.id)];
       if (flag) updateRows(uid, 'settings', [['key', 'eq', 'cats_added']], { value }); else insertRow(uid, 'settings', { key: 'cats_added', value });
     });
-  }
+  } catch (e) { console.error('categories seed failed for one person:', e.message); }
 }
 seedNewCategories();
 
@@ -1813,4 +1835,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, insertRow, keepCopies, importHistory, exportData, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, seedNewCategories, insertRow, keepCopies, importHistory, exportData, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };

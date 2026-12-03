@@ -27,3 +27,12 @@ async function run(mode, fn) {
 export const getLocal = (key) => run('readonly', (s) => s.get(key)).catch(() => null);
 export const setLocal = (key, value) => run('readwrite', (s) => s.put(value, key)).catch(() => {});
 export const removeLocal = (key) => run('readwrite', (s) => s.delete(key)).catch(() => {});
+
+// Everything this app keeps on the device: both databases and the saved filters. Used when signing out.
+export async function clearAllLocal() {
+  try { sessionStorage.removeItem('transactionFilters'); } catch {}
+  if (typeof indexedDB === 'undefined') return;
+  await Promise.all([DB, 'finance-scan'].map((name) => new Promise((ok) => {
+    try { const r = indexedDB.deleteDatabase(name); r.onsuccess = r.onerror = r.onblocked = () => ok(); } catch { ok(); }
+  })));
+}

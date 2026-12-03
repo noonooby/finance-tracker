@@ -57,7 +57,7 @@ async function send(db, sub, message, subject) {
   if (process.env.PUSH_STUB === 'fail') return 'failed';
   if (process.env.PUSH_STUB) { (global.__pushed = global.__pushed || []).push({ endpoint: sub.endpoint, message }); return 'sent'; }
   try {
-    const r = await fetch(sub.endpoint, { method: 'POST', signal: AbortSignal.timeout(15000), headers: {
+    const r = await fetch(sub.endpoint, { method: 'POST', signal: AbortSignal.timeout(15000), redirect: 'error', headers: {
       Authorization: vapid(db, sub.endpoint, subject), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '86400', Urgency: 'normal',
     }, body: encrypt(sub, JSON.stringify(message)) });
     if (r.status === 404 || r.status === 410) return 'gone';

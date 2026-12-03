@@ -114,7 +114,8 @@ export const auth = {
     const u = current && current.user;
     try { await api('/api/logout'); } catch {}
     // The figures kept on this device for offline use go too, so the next person on it sees nothing.
-    if (u) await import('./localStore').then((m) => m.removeLocal(`figures:${u.id}`)).catch(() => {});
+    // That includes a picture being scanned, the legacy scan database and the saved filters.
+    await import('./localStore').then((m) => m.clearAllLocal()).catch(() => {});
     setToken(null); notify(null); return { error: null };
   },
   signInWithGoogle() { window.location.href = '/auth/google'; },
