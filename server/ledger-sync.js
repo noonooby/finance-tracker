@@ -83,7 +83,7 @@ function differing(d, live, R = rulesNow()) {
   const rules = { ...R, refunds: [...new Set([...(R.refunds || []), 'Housing: Rent'])].sort() };
   return { rules, accounts: d.accounts, lines: d.lines.filter((l) => want.has(S(l.id))), schedules: d.schedules || [], refund_days_done: true, ...(d.later_lines ? { later_lines: d.later_lines } : {}),
     // what the ledger asks the person goes through whole on every sync
-    ...(Array.isArray(d.questions) ? { questions: d.questions } : {}) };
+    ...(Array.isArray(d.questions) ? { questions: d.questions } : {}), ...(Array.isArray(d.room) ? { room: d.room } : {}) };
 }
 
 module.exports = { differing };

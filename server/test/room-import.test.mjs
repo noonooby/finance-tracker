@@ -45,3 +45,9 @@ test('room: a figure entered here that is as new or newer stays; an older one gi
   assert.equal(s.RRSP.room, 23109);
   assert.equal(s.FHSA.room, 16500);
 });
+
+test('room: the ledger push passes the room list through to the import', () => {
+  const { differing } = require(path.join(here, '..', 'ledger-sync.js'));
+  const f = differing({ accounts: [acct], lines: [{ id: 'l1', date: '2026-12-01', account: 'chq', description: 'X', amount: -1 }], room }, { accounts: [], lines: [] });
+  assert.equal(f.room.length, 4);
+});
