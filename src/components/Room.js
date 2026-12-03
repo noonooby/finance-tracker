@@ -58,6 +58,8 @@ function Kind({ kind, r, stated, onSave }) {
             {kind === 'RRSP' && <Line label={`Last day to put in for ${localDate().slice(0, 4)}`} value={day(r.deadline)} />}
           </div>
           {r.missing.length > 0 && <p className="text-xs text-warning">The {r.missing.join(' and ')} limit is not announced yet, so it is not counted. It is added here once the tax agency publishes it.</p>}
+          {stated && stated.source === 'ledger' && <p className="text-xs text-muted">From your ledger{stated.from ? ` (${stated.from})` : ''}.</p>}
+          {stated && stated.note && <p className="text-xs text-warning">{stated.note}</p>}
           {r.stale && <p className="text-xs text-warning">This figure is from {r.as_of.slice(0, 4)}. New RRSP room comes with each notice of assessment: enter the latest one for this year's room.</p>}
           {r.accounts.length === 0 && <p className="text-xs text-muted">No {kind} account is in the app, so nothing is counted as going in. Add the account under Investments.</p>}
         </>

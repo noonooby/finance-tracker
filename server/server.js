@@ -894,6 +894,27 @@ function importHistory(uid, file, opts = {}) {
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
+    // Tax room the ledger keeps (TFSA, RRSP, FHSA): its newest figure for each plan fills the room cards. A figure entered here
+    // by hand or from a picture stays while it is as new or newer than the ledger's.
+    if (Array.isArray(file.room)) {
+      const newest = {};
+      for (const e of file.room.slice(0, 60)) {
+        const kind = String((e && e.plan) || '').toUpperCase();
+        if (!['TFSA', 'RRSP', 'FHSA'].includes(kind) || !isDay(e.as_of) || e.as_of > today() || !Number.isFinite(Number(e.room))) continue;
+        if (!newest[kind] || e.as_of > newest[kind].as_of) newest[kind] = e;
+      }
+      const row = selectRows(uid, { table: 'settings', filters: [['key', 'eq', 'tax_room']], limit: 1 })[0];
+      const value = { ...((row && row.value) || {}) };
+      let changed = false;
+      for (const [kind, e] of Object.entries(newest)) {
+        const had = value[kind];
+        const mine = had && had.source !== 'ledger' && isDay(had.as_of) && had.as_of >= e.as_of;
+        const next = { room: Math.round(Number(e.room) * 100) / 100, as_of: e.as_of, source: 'ledger', from: String(e.source || '').slice(0, 120),
+          ...(e.note ? { note: String(e.note).slice(0, 300) } : {}), ...(kind === 'FHSA' && had && had.used != null ? { used: had.used } : {}) };
+        if (!mine && JSON.stringify(had) !== JSON.stringify(next)) { value[kind] = next; changed = true; }
+      }
+      if (changed) { if (row) updateRows(uid, 'settings', [['id', 'eq', row.id]], { value }); else insertRow(uid, 'settings', { key: 'tax_room', value }); }
+    }
     for (const a of p.assets) if (!has('assets', a.id)) { insertRow(uid, 'assets', { ...a, created_at: now() }); out.assets++; }
     // What the ledger asks: each question follows the file's wording and keeps the answer given here; one the file no longer
     // asks has been taken in (or is settled) and goes.
