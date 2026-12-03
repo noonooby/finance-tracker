@@ -1,3 +1,5 @@
+# RETIRED: a second copy of server/ledger-sync.js that has drifted (no later_lines, questions or moved-amount rule, no split-transfer rule).
+# The server decides what differs when the ledger file is pushed to /api/ledger-changes; do not use this for real syncs.
 # Finds every ledger row whose line in the app differs from the ledger file (category, day or pairing) and writes a correction file for them.
 import json, sys, collections
 X, out = sys.argv[1], sys.argv[2]

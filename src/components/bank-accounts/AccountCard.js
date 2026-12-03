@@ -40,7 +40,7 @@ export default function AccountCard({ account, open, onToggle, isPinned, linkedL
             {isPinned && !account.is_primary && <Icons.Star size={13} className="shrink-0 text-warning fill-current" aria-label="Pinned" />}
           </span>
           <span className="block text-xs text-muted">
-            {account.is_primary ? 'Main · ' : ''}{KIND[account.account_type] || 'Account'}{account.last4 ? ` · ending ${String(account.last4).slice(-4)}` : ''}{seen ? ` · seen ${formatDate(seen)}` : ''}
+            {account.is_primary ? 'Main · ' : ''}{KIND[account.account_type] || 'Account'}{account.last4 ? ` · ending ${String(account.last4).slice(-4)}` : ''}{seen ? ` · seen ${formatDate(seen)}` : ''}{account.estimated_balance != null && Number(account.estimated_balance) !== balance ? ` · Estimated now ${formatCurrency(Number(account.estimated_balance))}${Number(account.pending_from_email) ? `, ${formatCurrency(Math.abs(Number(account.pending_from_email)))} seen in email, not yet on the statement` : ''}` : ''}{account.balance_estimated ? ` · Estimated${account.balance_note ? `: ${account.balance_note}` : ''}` : ''}
           </span>
         </span>
         <span className={`shrink-0 text-base font-bold tabular-nums ${balance < 0 ? 'text-negative' : ''}`}>{formatCurrency(balance)}</span>

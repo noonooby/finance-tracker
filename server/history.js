@@ -90,6 +90,12 @@ function plan(file, uid, known, taken = new Set()) {
     if (inIndia(a, key)) Object.assign(v, { region: 'IN', home_currency: 'INR' });
     // A balance the file worked out (rupees at a rate) rather than read from the bank is an estimate, with its reason.
     if (/^estimated/i.test(String(a.balance_source || '')) || a.estimated === true) Object.assign(v, { balance_estimated: true, balance_note: String(a.balance_source || 'Estimated').slice(0, 200) });
+    // What the ledger reckons now (the bank's balance with purchases seen in email but not yet on the statement) is kept beside the
+    // balance the bank confirmed, and always as an estimate. It never replaces the confirmed balance.
+    if (Number.isFinite(Number(a.estimated_balance)) && a.estimated_balance !== null && a.estimated_balance !== '') v.estimated_balance = cents(a.estimated_balance) / 100;
+    if (Number.isFinite(Number(a.pending_from_email)) && a.pending_from_email !== null && a.pending_from_email !== '') v.pending_from_email = cents(a.pending_from_email) / 100;
+    if (a.balance_note) v.balance_note = String(a.balance_note).slice(0, 200);
+    if (v.estimated_balance !== undefined && v.balance_estimated === undefined) v.balance_estimated = false;
     if (table === 'bank_accounts') v.account_type = kind === 'savings' ? 'savings' : kind === 'cash' ? 'cash' : 'checking';
     if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null,
       ...(Number(a.rate) > 0 ? { interest_rate: Number(a.rate), file_rate: Number(a.rate) } : {}) });

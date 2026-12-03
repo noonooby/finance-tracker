@@ -1,5 +1,9 @@
 #!/bin/bash
 # Bring the app in line with the ledger file: find what differs, apply it, read back and check. Usage: sync.sh <label>
+echo "RETIRED: this manual sync has its own copy of the push rules (mk_sync.py) and does not run on the mini PC."
+echo "The ledger pusher sends the whole file to POST /api/ledger-changes, where server/ledger-sync.js decides what differs. Use that."
+echo "Set FORCE_OLD_SYNC=1 only to run this old path knowingly; it can send rows the server would leave alone."
+[ -n "$FORCE_OLD_SYNC" ] || exit 1
 cd "$(dirname "$0")" || exit 1
 # The ledger's export folder: on the NAS when it is mounted, else where it was first made. LEDGER_DIR overrides both.
 NAS="/Volumes/home/91 Projects/personal-finance/finance/export"

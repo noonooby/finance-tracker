@@ -308,6 +308,11 @@ function insertRow(uid, tbl, values, upsertOn) {
     const old = v.key && v.id == null && selectRows(uid, { table: 'bills', filters: [['key', 'eq', v.key]], limit: 1 })[0];
     if (old) return updateRows(uid, tbl, [['id', 'eq', old.id]], v)[0];
   }
+  // One preferences row per person: a second one (two first loads at once) becomes an update of the first.
+  if (tbl === 'user_preferences' && !(v.id != null && db.prepare('SELECT 1 FROM rows WHERE tbl = ? AND id = ? AND user_id = ?').get(tbl, String(v.id), uid))) {
+    const one = selectRows(uid, { table: tbl, limit: 1 })[0];
+    if (one) { const { id, ...rest } = v; return updateRows(uid, tbl, [['id', 'eq', one.id]], rest)[0]; }
+  }
   if (upsertOn && upsertOn !== 'id') {
     const keys = upsertOn.split(',').map(s => s.trim());
     const ex = selectRows(uid, { table: tbl, filters: keys.map(k => [k, 'eq', v[k] ?? null]), limit: 1 })[0];
@@ -850,7 +855,7 @@ function importHistory(uid, file, opts = {}) {
           Object.assign(add, { balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.snapshot_date, file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of });
           if (onCard) Object.assign(add, { next_payment_date: a.values.next_payment_date, ...(Number(a.values.payment_amount) > 0 ? { payment_amount: a.values.payment_amount } : {}) });
         }
-        if (a.values.balance_source !== was.balance_source) add.balance_source = a.values.balance_source;
+        if (a.values.balance_source !== was.balance_source && !byHand && newer) add.balance_source = a.values.balance_source;
       }
       // An account from the file that the file now says is closed (its money moved elsewhere) is put away here too, at its last
       // balance and date, so it stops counting and stops being asked about. Opening it again stays yours.
@@ -879,7 +884,9 @@ function importHistory(uid, file, opts = {}) {
       } else if (a.table === 'credit_cards' && add.statement_due && was.statement_status != null) for (const k of PAID_KEYS) add[k] = null;
       if (a.table === 'credit_cards' && 'next_estimate' in a.values && JSON.stringify(a.values.next_estimate) !== JSON.stringify(was.next_estimate ?? null)) add.next_estimate = a.values.next_estimate;
       // The India marker and the estimate flag follow the file (they are not edited by hand).
-      for (const k of ['region', 'home_currency', 'balance_estimated', 'balance_note']) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
+      for (const k of ['region', 'home_currency', 'balance_estimated', 'balance_note', 'estimated_balance', 'pending_from_email']) if (a.values[k] !== undefined && a.values[k] !== was[k]) add[k] = a.values[k];
+      // The file no longer reckoning an estimate clears it here.
+      for (const k of ['estimated_balance', 'pending_from_email']) if (a.values[k] === undefined && was.source === 'import' && was[k] != null) add[k] = null;
       if (a.table === 'loans' && a.values.ledger_dues && JSON.stringify(a.values.ledger_dues) !== JSON.stringify(was.ledger_dues || null)) add.ledger_dues = a.values.ledger_dues;
       if (Object.keys(add).length) { updateRows(uid, a.table, [['id', 'eq', a.id]], add); out.filled++; }
     }
@@ -1131,7 +1138,7 @@ function ledgerPush(req, b) {
   const check = require('./ledger-check').check(b, exportData(uid));
   if (process.env.NODE_ENV !== 'test') console.log(`ledger push batch=${batch || '-'} differed=${differed} ok=${check.ok}`);
   return { batch, differed, withdrawn, applied: (out.replaced || 0) + (out.regrouped || 0) + (out.lines || 0), regrouped: out.regrouped || 0, kept_yours: (out.kept_yours || 0) + (out.kept_shape || 0), refused,
-    check: { ok: check.ok, differences: check.differences, ledger_rows: check.ledger_rows, lines: check.lines, added_since: check.added_since, changed_since: check.changed_since } };
+    check: { ok: check.ok, differences: check.differences, ...(check.behind ? { behind: check.behind } : {}), ledger_rows: check.ledger_rows, lines: check.lines, added_since: check.added_since, changed_since: check.changed_since } };
 }
 
 // ---------- lines on the wrong account ----------
@@ -1806,4 +1813,4 @@ if (require.main === module) {
   setTimeout(runReminders, 60e3);
   setInterval(runReminders, 15 * 60e3).unref();
 }
-module.exports = { server, db, keepCopies, importHistory, exportData, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };
+module.exports = { server, db, insertRow, keepCopies, importHistory, exportData, rekeyHistory, relearn, dropEmptyImported, mergeTwinCategories, userFor, tx, money, reverse, runQuery, runReminders, setHoldings, reprice, fillProducts, runUpkeep, _wakeLookups: () => { lookupsRestUntil = 0; searchRefused = false; } };

@@ -57,7 +57,22 @@ function differing(d, live, R = rulesNow()) {
   for (const l of live.lines) if (l.source === 'import' && (l.type === 'income' || l.type === 'refund')) { if (!kinds.has(l.ledger_category)) kinds.set(l.ledger_category, new Set()); kinds.get(l.ledger_category).add(l.type); }
   for (const l of live.lines) if (asIs(l) && (l.type === 'income' || l.type === 'refund') && kinds.get(l.ledger_category).size > 1) for (const x of idsOf(l)) if (by.has(x)) want.add(x);
   // Rows the file pairs across two accounts are on one line.
-  for (const v of grp.values()) if (new Set(v.map((x) => (lineIds.get(x) || [x]).join())).size > 1 && new Set(v.map((x) => by.get(x).account)).size > 1) v.forEach((x) => want.add(x));
+  // A split (one side on one account, the other on several) is held as one line per account on the many side; that is its settled shape.
+  const settledSplit = (v) => {
+    const rows = v.map((x) => by.get(x));
+    const outs = rows.filter((r) => Number(r.amount) < 0), ins = rows.filter((r) => Number(r.amount) > 0);
+    const one = outs.length === 1 ? outs[0] : ins.length === 1 ? ins[0] : null;
+    const rest = one ? (Number(one.amount) < 0 ? ins : outs) : [];
+    if (!one || rest.length < 2 || rest.some((r) => r.account === one.account)) return false;
+    const per = new Map();
+    for (const r of rest) per.set(r.account, [...(per.get(r.account) || []), S(r.id)]);
+    const held = [...new Set(v.map((x) => (lineIds.get(x) || [x]).join('|')))].map((k) => k.split('|'));
+    if (held.length !== per.size || held.some((ids) => ids.some((x) => !v.includes(x)))) return false;
+    if (held.filter((ids) => ids.includes(S(one.id))).length !== 1) return false;
+    const mine = [...per.values()].map((ids) => ids.slice().sort().join('|'));
+    return held.every((ids) => mine.includes(ids.filter((x) => x !== S(one.id)).sort().join('|')));
+  };
+  for (const v of grp.values()) if (new Set(v.map((x) => (lineIds.get(x) || [x]).join())).size > 1 && new Set(v.map((x) => by.get(x).account)).size > 1 && !settledSplit(v)) v.forEach((x) => want.add(x));
   // A row that is on no line yet comes along, with whatever it pairs with.
   for (const l of d.lines) if (!lineIds.has(S(l.id)) && Math.round(l.amount * 100)) want.add(S(l.id));
   const todo = [...want];

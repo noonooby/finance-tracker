@@ -15,7 +15,15 @@ function check(ledger, live) {
   for (const [key, a] of known) {
     const h = here.get(key);
     if (!h) { say(`account missing: ${key}`); continue; }
-    if (Math.abs(cents(h.balance)) !== Math.abs(cents(a.balance))) (out.balances = out.balances || []).push(`${key}: file ${a.balance}, app ${h.balance}`);
+    if (Math.abs(cents(h.balance)) !== Math.abs(cents(a.balance))) {
+      // Only a difference the import would have taken is a difference. The rest is the app being ahead of, or kept apart from, the file.
+      const lined = ledger.lines.some((r) => String(r.account) === key && cents(r.amount));
+      const byHand = h.file_balance != null ? cents(h.balance) !== cents(h.file_balance) || h.balance_as_of !== h.file_balance_as_of
+        : !!(h.balance_as_of && h.snapshot_date && h.balance_as_of !== h.snapshot_date);
+      const day = a.balance_date || '';
+      const takes = lined ? h.balance_as_of === day : (!byHand && day >= (h.balance_as_of || ''));
+      (takes ? (out.balances = out.balances || []) : (out.behind = out.behind || [])).push(`${key}: file ${a.balance}, app ${h.balance}`);
+    }
     if (!!h.archived !== !!a.closed) say(`account open or closed differs: ${key}`);
     if (a.credit_limit && h.credit_limit && cents(a.credit_limit) !== cents(h.credit_limit)) say(`limit differs: ${key}: file ${a.credit_limit}, app ${h.credit_limit}`);
   }
