@@ -240,3 +240,17 @@ test('ledger push: a refused push keeps the lines it was going to withdraw', asy
   assert.equal(ok.body.withdrawn, 1);
   assert.equal((await exported()).filter((l) => l.external_id === 'w2').length, 0);
 });
+
+test('ledger push: a file that renumbers many rows already here is refused and changes nothing', async () => {
+  const base_ = Array.from({ length: 40 }, (_, i) => pline(`rn${i}`, -(i + 1)));
+  assert.equal((await push({ accounts: [pacct], lines: base_ })).status, 200);
+  // the same purchases under new ids (the ledger read its files in another order)
+  const renumbered = base_.map((l, i) => ({ ...l, id: `rnX${i}` }));
+  const r = await push({ accounts: [pacct], lines: renumbered });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  const ex = (await exported()).filter((l) => /^rn/.test(String(l.external_id)));
+  assert.equal(ex.filter((l) => /^rnX/.test(l.external_id)).length, 0, 'no renumbered copy came in');
+  assert.equal(ex.filter((l) => /^rn\d/.test(l.external_id)).length, 40, 'the lines here stay');
+  // a few rows gone (the ledger merged or dropped them) is a normal push
+  assert.equal((await push({ accounts: [pacct], lines: base_.slice(0, 37) })).status, 200);
+});

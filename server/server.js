@@ -1237,6 +1237,7 @@ function exportData(uid, since) {
 // changed here stays as the person made it), then checks itself against the file and says how it came out.
 // When very many rows differ the ledger has given its rows new numbers: nothing is changed.
 const PUSH_MOST = 1500;
+const PUSH_RENUMBER = 25;
 function keepCopy() {
   const dir = exportFile('ledger-push-copies');
   fs.mkdirSync(dir, { recursive: true });
@@ -1264,9 +1265,27 @@ function ledgerPush(req, b) {
   const uid = exportUser(req);
   if (!Array.isArray(b.accounts) || !Array.isArray(b.lines) || !b.lines.length || !b.accounts.length) fail(400, 'That is not a ledger file.');
   const batch = String(req.headers['x-batch'] || b.batch || '').replace(/[^\w-]/g, '').slice(0, 64) || null;
-  const file = require('./ledger-sync').differing(b, exportData(uid));
+  const here = exportData(uid);
+  const file = require('./ledger-sync').differing(b, here);
   const differed = file.lines.length;
   if (differed > PUSH_MOST) fail(409, `row ids shifted: ${differed} rows differ, nothing was changed`);
+  // Rows renumbered: many lines here stand for rows the file no longer has (and are not withdrawn) while the file brings rows
+  // this app has never seen. That is the ledger giving its rows new numbers (2026-12-03: 165 rows doubled), not new activity:
+  // nothing is changed, and the ledger is told.
+  {
+    const fileIds = new Set(b.lines.map((l) => String(l.id)));
+    const out_ = new Set((Array.isArray(b.withdrawn) ? b.withdrawn : []).map(String));
+    const heldIds = new Set();
+    let lost = 0;
+    for (const l of here.lines || []) {
+      if (l.source !== 'import') continue;
+      const ids = (Array.isArray(l.external_ids) && l.external_ids.length ? l.external_ids : [l.external_id]).filter((x) => x != null).map(String);
+      ids.forEach((x) => heldIds.add(x));
+      if (ids.length && ids.every((x) => !fileIds.has(x) && !out_.has(x))) lost++;
+    }
+    const fresh = b.lines.filter((l) => !heldIds.has(String(l.id))).length;
+    if (lost >= PUSH_RENUMBER && fresh >= PUSH_RENUMBER) fail(409, `rows renumbered: ${lost} lines here stand for rows the file no longer has, and the file brings ${fresh} rows not seen here; nothing was changed`);
+  }
   // What would be left out is found before anything is written.
   const refused = require('./history').plan(file, uid).problems.map((p) => ({ external_id: (String(p).match(/^Line (\S+) left out/) || [])[1] || null, reason: String(p).slice(0, 200) }));
   keepCopy();
