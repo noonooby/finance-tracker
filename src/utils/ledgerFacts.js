@@ -14,5 +14,8 @@ export function ledgerFacts(a) {
   if (Number(a.original_principal) > 0) out.push(`Borrowed ${formatCurrency(a.original_principal)}${a.opened ? ` on ${formatDate(a.opened)}` : ''}${a.matures ? `, ends ${formatDate(a.matures)}` : ''}`);
   else if (a.matures) out.push(`Ends ${formatDate(a.matures)}`);
   if (a.limit_source && Number(a.credit_limit) > 0) out.push(`Limit from ${String(a.limit_source).charAt(0).toLowerCase()}${String(a.limit_source).slice(1)}`);
+  // A bank account's overdraft as the ledger states it (its limit, or that it has one with the limit not known yet), with its source.
+  const od = (a.ledger_facts || {}).overdraft;
+  if (od && od.value) out.push(String(od.value));
   return out;
 }

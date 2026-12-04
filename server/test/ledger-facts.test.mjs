@@ -84,3 +84,28 @@ test('facts: the ledger push passes facts through', () => {
   const out = differing({ accounts: [chq], lines: [{ id: 'l1', date: '2026-12-01', account: 'chq', description: 'X', amount: -1 }], facts: [f('chq', 'overdraft_limit', 1, '2026-11-01')] }, { accounts: [], lines: [] });
   assert.equal(out.facts.length, 1);
 });
+
+// Overdrafts from the ledger (2026-12-04, owner: "The over draft in tangerine see if it is visible too"): the ledger sends what each
+// bank account's overdraft is (a sentence with its source), the limit a bank states, and the fee the bank publishes for using it.
+test('facts: an overdraft marks the bank account, takes the published fee and shows its sentence', async () => {
+  const uid = userFor('f-od@test.local');
+  const said = 'Overdraft: yes, limit not known yet (overdraft fees on 2026-07-01, 2026-08-18).';
+  importHistory(uid, { ...base, facts: [f('chq', 'overdraft', said, '2026-12-04', { unit: null, source: 'data/accounts.json overdraft note' }), f('chq', 'overdraft_use_fee', 5, '2026-12-04', { unit: '$' })] });
+  const c = find(uid, 'bank_accounts', 'chq');
+  assert.equal(c.allows_overdraft, true);
+  assert.equal(c.overdraft_use_fee, 5);
+  assert.equal(c.ledger_facts.overdraft.value, said);
+  const lib = fs.mkdtempSync(path.join(tmp, 'lf-'));
+  for (const n of fs.readdirSync(path.join(here, '..', '..', 'src', 'utils')).filter((x) => x.endsWith('.js'))) fs.writeFileSync(path.join(lib, n.replace('.js', '.mjs')), fs.readFileSync(path.join(here, '..', '..', 'src', 'utils', n), 'utf8').replace(/from '\.\/(\w+)'/g, "from './$1.mjs'"));
+  const { ledgerFacts } = await import(path.join(lib, 'ledgerFacts.mjs'));
+  assert.ok(ledgerFacts(c).includes(said), JSON.stringify(ledgerFacts(c)));
+});
+
+test('facts: an overdraft the owner turned off here stays off', () => {
+  const uid = userFor('f-od2@test.local');
+  importHistory(uid, base);
+  const c = find(uid, 'bank_accounts', 'chq');
+  setRow(uid, 'bank_accounts', { ...c, allows_overdraft: false, field_updated: { ...(c.field_updated || {}), allows_overdraft: '2026-12-05T10:00:00Z' } });
+  importHistory(uid, { ...base, facts: [f('chq', 'overdraft', 'Overdraft limit $500.00 (statement, 2026-11-03).', '2026-11-03', { unit: null })] }, { replace: true, addNew: true });
+  assert.equal(find(uid, 'bank_accounts', 'chq').allows_overdraft, false);
+});

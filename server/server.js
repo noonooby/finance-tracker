@@ -1020,7 +1020,7 @@ function importHistory(uid, file, opts = {}) {
     if (Array.isArray(file.facts)) {
       const FACT_MAP = {
         credit_cards: { purchase_rate: 'interest_rate', cash_advance_rate: 'cash_rate', balance_transfer_rate: 'balance_transfer_rate', points_balance: 'points_balance', cash_back_balance: 'cash_back_balance', credit_limit: 'credit_limit' },
-        bank_accounts: { overdraft_limit: 'overdraft_limit', overdraft_rate: 'overdraft_rate' },
+        bank_accounts: { overdraft_limit: 'overdraft_limit', overdraft_rate: 'overdraft_rate', overdraft_use_fee: 'overdraft_use_fee' },
         loans: { credit_limit: 'credit_limit', rate: 'interest_rate' },
       };
       const tables = ['credit_cards', 'bank_accounts', 'loans', 'investments'];
@@ -1061,6 +1061,8 @@ function importHistory(uid, file, opts = {}) {
           next.fact_dates = { ...dates, [app]: date }; next.fact_values = { ...vals, [app]: num };
           if (!owner) next[app] = num;
         }
+        // A bank account the ledger says has an overdraft (its sentence or a stated limit) allows one, unless the owner turned it off here.
+        if (tbl === 'bank_accounts' && (field === 'overdraft' || field === 'overdraft_limit') && !next.allows_overdraft && !(next.field_updated || {}).allows_overdraft) next.allows_overdraft = true;
         if (JSON.stringify(next) === JSON.stringify(row)) continue;
         touched.set(`${tbl}:${row.id}`, next);
       }
