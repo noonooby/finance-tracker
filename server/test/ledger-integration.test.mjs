@@ -66,6 +66,29 @@ test('a same-day re-read of an account with no lines moves balance and source to
   assert.equal(a.balance_source === 'Reading two' ? a.balance === 520 : a.balance === 500, true, `balance ${a.balance}, source ${a.balance_source}`);
 });
 
+test('a newer bank reading on the same day replaces the older one; an older or untimed one does not', () => {
+  const uid = S.userFor('lc5@test.local');
+  const line = { id: 's1', date: '2026-12-01', account: 'sd-chq', description: 'SHOP', amount: -10, currency: 'CAD', category: 'Groceries' };
+  const f = (bal, at) => ({ accounts: [{ key: 'sd-chq', institution: 'B', name: 'Chq', kind: 'chequing', currency: 'CAD', balance: bal, balance_date: '2026-12-04', ...(at ? { balance_read_at: at } : {}) }], lines: [line] });
+  const bal = () => rows(uid, 'bank_accounts').find((x) => x.external_key === 'sd-chq').balance;
+  push(uid, { accounts: [{ ...f(90).accounts[0], balance_date: '2026-12-03' }], lines: [line] });
+  let r = push(uid, f(100));                               // the day's first push, no reading time
+  assert.equal(bal(), 100);
+  r = push(uid, f(150, '2026-12-04 12:01'));               // the bank stated a figure later that day
+  assert.equal(bal(), 150); assert.equal(r.check.ok, true, JSON.stringify(r.check));
+  r = push(uid, f(120, '2026-12-04 09:00'));               // an earlier reading does not undo it, and is only behind
+  assert.equal(bal(), 150); assert.equal(r.check.ok, true, JSON.stringify(r.check));
+  r = push(uid, f(130));                                   // nor does one with no time
+  assert.equal(bal(), 150);
+  r = push(uid, f(175, '2026-12-04 13:20'));
+  assert.equal(bal(), 175);
+  // a balance set here by hand stays
+  const row = S.db.prepare("SELECT id, data FROM rows WHERE tbl = 'bank_accounts' AND user_id = ?").all(uid).map((x) => ({ id: x.id, d: JSON.parse(x.data) })).find((x) => x.d.external_key === 'sd-chq');
+  S.db.prepare('UPDATE rows SET data = ? WHERE tbl = ? AND id = ?').run(JSON.stringify({ ...row.d, balance: 333 }), 'bank_accounts', row.id);
+  push(uid, f(180, '2026-12-04 14:00'));
+  assert.equal(bal(), 333);
+});
+
 test('estimate fields from the ledger are kept as estimates beside the confirmed balance', () => {
   const uid = S.userFor('lc4@test.local');
   const a = { key: 'es-chq', institution: 'B', name: 'Est', kind: 'chequing', currency: 'CAD', balance: 1000, balance_date: '2026-12-01', estimated_balance: 940.5, pending_from_email: -59.5, balance_note: 'Bank balance less 59.50 seen in email' };

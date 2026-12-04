@@ -95,6 +95,8 @@ function plan(file, uid, known, taken = new Set()) {
     if (Number.isFinite(Number(a.estimated_balance)) && a.estimated_balance !== null && a.estimated_balance !== '') v.estimated_balance = cents(a.estimated_balance) / 100;
     if (Number.isFinite(Number(a.pending_from_email)) && a.pending_from_email !== null && a.pending_from_email !== '') v.pending_from_email = cents(a.pending_from_email) / 100;
     if (a.balance_note) v.balance_note = String(a.balance_note).slice(0, 200);
+    // When the bank stated the balance (its page or its email), so a later reading on the same day can replace an earlier one.
+    if (/^\d{4}-\d\d-\d\d \d\d:\d\d$/.test(String(a.balance_read_at || ''))) v.balance_read_at = a.balance_read_at;
     if (v.estimated_balance !== undefined && v.balance_estimated === undefined) v.balance_estimated = false;
     if (table === 'bank_accounts') v.account_type = kind === 'savings' ? 'savings' : kind === 'cash' ? 'cash' : 'checking';
     if (table === 'credit_cards') Object.assign(v, { credit_limit: Number(a.credit_limit) || 0, due_date: isDay(a.next_due) ? a.next_due : null,

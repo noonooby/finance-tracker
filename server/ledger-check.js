@@ -21,7 +21,8 @@ function check(ledger, live) {
       const byHand = h.file_balance != null ? cents(h.balance) !== cents(h.file_balance) || h.balance_as_of !== h.file_balance_as_of
         : !!(h.balance_as_of && h.snapshot_date && h.balance_as_of !== h.snapshot_date);
       const day = a.balance_date || '';
-      const takes = lined ? h.balance_as_of === day : (!byHand && day >= (h.balance_as_of || ''));
+      // the same day: only a reading the bank stated later than the app's (balance_read_at) would be taken; an older one is behind
+      const takes = lined ? h.balance_as_of === day && !(String(h.file_balance_read_at || '') > String(a.balance_read_at || '')) : (!byHand && day >= (h.balance_as_of || ''));
       (takes ? (out.balances = out.balances || []) : (out.behind = out.behind || [])).push(`${key}: file ${a.balance}, app ${h.balance}`);
     }
     if (!!h.archived !== !!a.closed) say(`account open or closed differs: ${key}`);

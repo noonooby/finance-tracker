@@ -883,15 +883,18 @@ function importHistory(uid, file, opts = {}) {
       // An account the file keeps with lines follows the file's balance on a newer day: the daily bank files bring its new lines,
       // which the file's balance already holds. It stays as it is here when it was changed here since its last balance from the file
       // (a balance set by hand, or a line entered here after that day), so nothing entered here is lost.
+      // On the same day, a reading the bank stated later (its time, balance_read_at) replaces the earlier one; one with no time never does.
+      const laterDay = a.values.balance_as_of > (was.balance_as_of || '') && a.values.balance_as_of > (was.snapshot_date || '');
+      const laterSameDay = a.values.balance_as_of === was.balance_as_of && !!a.values.balance_read_at && a.values.balance_read_at > (was.file_balance_read_at || '');
       if (was.source === 'import' && !a.values.balance_source && !was.archived && !a.values.archived && !was.on_card_id && a.values.balance != null
-        && isDay(a.values.balance_as_of) && a.values.balance_as_of > (was.balance_as_of || '') && a.values.balance_as_of > (was.snapshot_date || '')) {
+        && isDay(a.values.balance_as_of) && (laterDay || laterSameDay)) {
         const setHere = was.file_balance != null ? Math.round(Number(was.balance) * 100) !== Math.round(Number(was.file_balance) * 100) || was.balance_as_of !== was.file_balance_as_of
           : !!(was.balance_as_of && was.snapshot_date && was.balance_as_of !== was.snapshot_date);
         const since = was.snapshot_date || was.balance_as_of || '';
-        const ownLine = !setHere && selectRows(uid, { table: 'transactions' }).some((t) => t.source !== 'import' && t.status !== 'undone' && String(t.date || '').slice(0, 10) > since
+        const ownLine = !setHere && selectRows(uid, { table: 'transactions' }).some((t) => t.source !== 'import' && t.status !== 'undone' && (laterDay ? String(t.date || '').slice(0, 10) > since : String(t.date || '').slice(0, 10) >= since)
           && [t.payment_method_id, t.card_id, t.from_account_id, t.to_account_id, t.account_id, t.loan_id].map(String).includes(String(was.id)));
         if (!setHere && !ownLine) Object.assign(add, { balance: a.values.balance, balance_as_of: a.values.balance_as_of, snapshot_date: a.values.balance_as_of,
-          file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of });
+          file_balance: a.values.balance, file_balance_as_of: a.values.balance_as_of, balance_read_at: a.values.balance_read_at || null, file_balance_read_at: a.values.balance_read_at || null });
       }
       // An account from the file that the file now says is closed (its money moved elsewhere) is put away here too, at its last
       // balance and date, so it stops counting and stops being asked about. Opening it again stays yours.
@@ -1245,7 +1248,7 @@ function exportData(uid, since) {
   for (const table of Object.keys(MONEY_FIELDS)) for (const r of selectRows(uid, { table })) {
     const owes = table === 'credit_cards' || table === 'loans';
     const acct = { id: r.id, key: r.external_key || null, table, name: r.name, institution: r.institution || null, last4: r.last4 || null, balance: Number(r.balance) || 0, owed: owes, credit_limit: Number(r.credit_limit) > 0 ? Number(r.credit_limit) : null, limit_at_least: Number(r.limit_at_least) > 0 ? Number(r.limit_at_least) : null,
-      balance_as_of: r.balance_as_of || null, archived: !!r.archived, updated_at: r.updated_at || r.created_at || null };
+      balance_as_of: r.balance_as_of || null, ...(r.file_balance_read_at ? { file_balance_read_at: r.file_balance_read_at } : {}), archived: !!r.archived, updated_at: r.updated_at || r.created_at || null };
     accounts.push(acct); byId.set(`${table}:${r.id}`, acct);
   }
   const from = since && !Number.isNaN(Date.parse(since)) ? new Date(since).toISOString() : '';
